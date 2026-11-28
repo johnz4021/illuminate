@@ -10,6 +10,7 @@ import { ScreenView, screenOf } from './screen';
 import { Markdown } from './markdown';
 import { splitStep } from './step';
 import { followTarget, latestBelow } from './follow';
+import { loopCycle } from './layout';
 import { layersOf, type Action, type FixState, type State } from './state';
 import type { Answer, CheckReport, ClaimCheck, CodeMap } from './types';
 
@@ -246,6 +247,18 @@ export function Panel({ state: s, dispatch, onFix, onFocus, onOffer, composer }:
   );
 }
 
+/** On a loop arrow: where it goes back to, and the round trip it closes (lit on the map while it's selected). */
+function LoopNote({ map, edgeId }: { map: CodeMap; edgeId: string }) {
+  const cycle = loopCycle(map, edgeId);
+  if (!cycle) return null;
+  const names = cycle.nodes.map((id) => nameOf(map, id));
+  return (
+    <p className="loop-note small">
+      <strong>A loop.</strong> It goes back to {names[0]}, so this runs round again: {names.join(' → ')} → {names[0]}.
+    </p>
+  );
+}
+
 /** Your side of a turn: the question. */
 function You({ question: asked, about }: { question: string; about?: string }) {
   // A question asked during the walkthrough carries its step at the start (step.ts); show it with what it's about.
@@ -382,6 +395,7 @@ export function Selected({ mapId, map, report, ids, onClose }: { mapId: string; 
     <Card eyebrow={what} title={nameOf(map, id)} tone={gap ? 'dead' : undefined} className="card-selected">
       {close}
       {node?.explain?.concept && <Markdown text={node.explain.concept} className="depth-text" />}
+      {edge && <LoopNote map={map} edgeId={edge.id} />}
       {node && screenOf(report, node.id) && <ScreenView show={screenOf(report, node.id)!} name={node.name} />}
       {proposal && (
         <div className={cls('proposal-note', `proposal-note-${proposal.state}`)}>

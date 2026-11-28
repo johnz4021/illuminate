@@ -21,7 +21,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { placeLabels, type LabelInput, type LabelPlace, type Rect } from './labels';
-import { JOURNEY_ROW_GAP, layoutKey, layoutMap, rowOf, sides, type ExtraEdge, type Layout, type Route } from './layout';
+import { JOURNEY_ROW_GAP, layoutKey, layoutMap, loopCycle, loopsBack, NODE_W, rowOf, sides, type ExtraEdge, type Layout, type Route } from './layout';
 import type { Sel, View } from './state';
 import { ScreenThumb } from './screen';
 import { planGhost, planLabel, planMarks, planViews, type Plan } from './plan';
@@ -56,6 +56,8 @@ type StepData = {
   /** Set on a journey map: the box is drawn as part of a user flow, with no code on it. */
   journey?: { w: number; h: number; shape: 'screen' | 'action' | 'choice'; outside: boolean; stage: string | null; show: ScreenShow | null; branch: Branch | null };
   onClick: (additive: boolean) => void;
+  /** Pointing at the box lights what it's connected to (see `pointAt`). */
+  onHover?: (on: boolean) => void;
 };
 /** `quiet`: shown as part of the code with the change made (`plan.ts`), so drawn solid, with a plain badge. */
 type Proposed = { kind: 'add' | 'change' | 'remove'; state: 'pending' | 'done'; quiet?: boolean };
@@ -161,6 +163,11 @@ function PlanKey({ views, plan, onPlan, shown }: { views: readonly Plan[]; plan:
 type AreaData = { label: string; note: string | null; dim: boolean };
 type LinkData = {
   label: string;
+  /** An arrow back to an earlier step (`loopsBack`): an arc over the top of the boxes, or around their side when one is
+   *  above the other, so a loop reads as one. */
+  loop?: 'over' | 'side';
+  /** Pointing at the arrow or its label lights what it joins, or its whole loop (see `pointAt`). */
+  onHover?: (on: boolean) => void;
   /** Sideways bend in px, so arrows between the same two steps don't hide each other. */
   offset?: number;
   variant: 'edge' | 'absence' | 'ghost';
@@ -215,6 +222,8 @@ function StepNode({ data }: NodeProps<StepNodeT>) {
         e.stopPropagation();
         data.onClick(e.shiftKey || e.metaKey);
       }}
+      onMouseEnter={() => data.onHover?.(true)}
+      onMouseLeave={() => data.onHover?.(false)}
     >
       <Handles />
       {/* Plain steps need no label; the other kinds say what they are. */}
@@ -256,6 +265,8 @@ function JourneyNode({ data }: { data: StepData }) {
         e.stopPropagation();
         data.onClick(e.shiftKey || e.metaKey);
       }}
+      onMouseEnter={() => data.onHover?.(true)}
+      onMouseLeave={() => data.onHover?.(false)}
     >
       <Handles />
       {j.stage && <div className="j-stage">{j.stage}</div>}
@@ -290,6 +301,26 @@ function AreaNode({ data }: NodeProps<AreaNodeT>) {
 }
 
 /** A curve bent `offset` px to one side of the straight line, with its label at the bend. */
+/**
+ * An arrow back to an earlier step, drawn as half an ellipse so it reads as a loop, not a step: up over the boxes (or
+ * out to the right of two boxes stacked in a column) and back down. Returns its path and where its label goes (the top
+ * of the arc, or its far side).
+ */
+function loopPath(sx: number, sy: number, tx: number, ty: number, how: 'over' | 'side'): [string, number, number] {
+  if (how === 'over') {
+    const rx = Math.max(Math.abs(tx - sx) / 2, 40);
+    const ry = Math.max(70, Math.min(170, Math.abs(tx - sx) * 0.32));
+    // Over the top: clockwise on screen when going right, anticlockwise when going back left.
+    const sweep = sx < tx ? 1 : 0;
+    return [`M ${sx} ${sy} A ${rx} ${ry} 0 0 ${sweep} ${tx} ${ty}`, (sx + tx) / 2, (sy + ty) / 2 - ry];
+  }
+  const ry = Math.max(Math.abs(ty - sy) / 2, 40);
+  const rx = Math.max(60, Math.min(150, Math.abs(ty - sy) * 0.32));
+  // Out to the right: clockwise when going down, anticlockwise when going back up.
+  const sweep = sy < ty ? 1 : 0;
+  return [`M ${sx} ${sy} A ${rx} ${ry} 0 0 ${sweep} ${tx} ${ty}`, Math.max(sx, tx) + rx, (sy + ty) / 2];
+}
+
 function bentPath(sx: number, sy: number, tx: number, ty: number, offset: number): [string, number, number] {
   const len = Math.hypot(tx - sx, ty - sy) || 1;
   const nx = -(ty - sy) / len;
@@ -328,7 +359,9 @@ function cornered(points: [number, number][], r = 18, at?: number): [string, num
 }
 
 function LinkEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, data }: EdgeProps<LinkEdgeT>) {
-  const [path, lx, ly] = data?.route
+  const [path, lx, ly] = data?.loop
+    ? loopPath(sourceX, sourceY, targetX, targetY, data.loop)
+    : data?.route
     ? cornered(data.route.points, 18, data.route.label)
     : data?.wrapY !== undefined && sourcePosition === Position.Right
     // Back up to an earlier row: out of the side, up to the gap between the rows, along it, and in from below.
@@ -353,6 +386,8 @@ function LinkEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
           data-x={lx}
           data-y={ly}
           title={dot ? data.label : undefined}
+          onMouseEnter={data.onHover && (() => data.onHover!(true))}
+          onMouseLeave={data.onHover && (() => data.onHover!(false))}
           style={{ transform: `translate(-50%, -50%) translate(${moved?.x ?? lx}px, ${moved?.y ?? ly}px)` }}
           onClick={(e) => {
             e.stopPropagation();
@@ -473,7 +508,38 @@ export function MapGraph(p: GraphProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const hl = p.view?.highlight.length ? new Set(p.view.highlight) : null;
+  // Loops (`loopsBack`): arcs or rings on area maps; journeys and timelines route their own arrows.
+  const loopIds = useMemo(() => (!layout || layout.layout.flat || layout.layout.lanes ? new Set<string>() : loopsBack(p.map)), [p.map, layout]);
+  const cycles = useMemo(() => [...loopIds].flatMap((id) => loopCycle(p.map, id) ?? []), [loopIds, p.map]);
+  const cycleOf = (edgeId: string) => cycles.find((c) => c.edges.includes(edgeId)) ?? null;
+  // Pointing at something, after a short pause, lights just that box or arrow, or the whole round trip for any arrow
+  // of a loop. Nothing else dims, and whatever else is lit (an answer's path, a walkthrough stop) stays as it is. It is
+  // a class put straight on the elements, not React state: changing the arrows React Flow draws rebuilds every one of
+  // them, and an arrow rebuilt under the cursor reads as the cursor leaving and coming back, so it would blink.
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const pointedEls = useRef<Element[]>([]);
+  const cycleOfRef = useRef(cycleOf);
+  cycleOfRef.current = cycleOf;
+  const pointAt = (kind: 'node' | 'edge', id: string, on: boolean) => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => {
+      for (const el of pointedEls.current) el.classList.remove('pointed');
+      pointedEls.current = [];
+      if (!on) return;
+      const c = kind === 'edge' ? cycleOfRef.current(id) : null;
+      const nodes = c ? c.nodes : kind === 'node' ? [id] : [];
+      const edges = c ? c.edges : kind === 'edge' ? [id] : [];
+      const els = [
+        ...nodes.flatMap((n) => [...document.querySelectorAll(`.react-flow__node[data-id="${CSS.escape(n)}"] .step`)]),
+        ...edges.flatMap((e) => [...document.querySelectorAll(`.react-flow__edge[data-id="${CSS.escape(`e:${e}`)}"], .link-label[data-id="${CSS.escape(`e:${e}`)}"]`)]),
+      ];
+      for (const el of els) el.classList.add('pointed');
+      pointedEls.current = els;
+    }, on ? 150 : 80);
+  };
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+  const selectedLoop = p.selection.edges.map(cycleOf).find((c) => !!c) ?? null;
+  const hl = selectedLoop ? new Set([...selectedLoop.nodes, ...selectedLoop.edges]) : p.view?.highlight.length ? new Set(p.view.highlight) : null;
   const lit = useMemo(() => (hl ? new Set(nodesOf(p.map, [...hl])) : null), [hl, p.map]);
   const sel = p.selection;
 
@@ -569,6 +635,7 @@ export function MapGraph(p: GraphProps) {
           branch,
           ...(l.flat && { journey: { w: box.w, h: box.h, shape: n.kind === 'choice' ? 'choice' as const : n.kind === 'action' ? 'action' as const : 'screen' as const, outside: n.kind === 'external', stage: stageAt.get(n.id) ?? null, show: pictured.includes(n.id) ? p.report?.screens?.[n.id]?.show ?? null : null, branch } }),
           onClick: (additive) => p.onSelect('nodes', n.id, additive),
+          onHover: (on) => pointAt('node', n.id, on),
         },
         draggable: false,
         zIndex: 3,
@@ -598,8 +665,22 @@ export function MapGraph(p: GraphProps) {
       inGap.set(lower, used + 1);
       return tops[lower]! - JOURNEY_ROW_GAP / 2 + (used % 2 ? 1 : -1) * Math.ceil(used / 2) * 18;
     };
+    // Arrows back to an earlier step are arcs (`loopsBack`); journeys and timelines route theirs already.
+    const back = loopIds;
+    const centre = (id: string) => {
+      const n = p.map.nodes.find((x) => x.id === id);
+      const b = layout.layout.nodes[id];
+      const a = n ? layout.layout.areas[n.area] : undefined;
+      return b ? { x: (a?.x ?? 0) + b.x + b.w / 2, y: (a?.y ?? 0) + b.y + b.h / 2 } : { x: 0, y: 0 };
+    };
+    // A loop drawn as a ring (`ringsOf`) is round already: its arrows take the usual path, only dotted.
+    const ringOf = new Map((layout.layout.rings ?? []).flatMap((r, i) => r.map((id) => [id, i] as const)));
+    const inRing = (e: { from: string; to: string }) => ringOf.has(e.from) && ringOf.get(e.from) === ringOf.get(e.to);
+    const loopOf = (e: { id: string; from: string; to: string }): 'over' | 'side' | undefined =>
+      back.has(e.id) && !inRing(e) ? (Math.abs(centre(e.to).x - centre(e.from).x) < NODE_W * 0.75 ? 'side' : 'over') : undefined;
     const out: LinkEdgeT[] = p.map.edges.map((e) => {
       const confirmed = !!p.report && p.report.edges[e.id]?.status !== 'unconfirmed';
+      const loop = loopOf(e);
       const proposal = shownProposal(e.id);
       const change = drawnAs(p.report?.edges[e.id]?.change?.kind ?? null);
       // An arrow is a shadow when it isn't in this version, or when a box at either end isn't.
@@ -611,13 +692,15 @@ export function MapGraph(p: GraphProps) {
         id: `e:${e.id}`,
         source: e.from,
         target: e.to,
-        ...handles(e.from, e.to),
+        ...(loop === 'over' ? { sourceHandle: 'st', targetHandle: 'tt' } : loop === 'side' ? { sourceHandle: 'sr', targetHandle: 'tr' } : handles(e.from, e.to)),
         type: 'link' as const,
-        className: cls('link', `link-${variant}`, !confirmed && 'unconfirmed', proposalClass(proposal), changeClass(change), shadow && 'ghost', branchClass(branch), on(e.id) && 'hl', !!hl && !on(e.id) && 'dim', sel.edges.includes(e.id) && 'selected'),
-        markerEnd: marker(shadow ? 'var(--line)' : branch ? `var(--branch-${branch.colour})` : proposal?.state === 'pending' && proposal.kind !== 'remove' ? 'var(--ai)' : change === 'added' ? 'var(--ok)' : change === 'removed' ? 'var(--dead)' : on(e.id) ? 'var(--path)' : 'var(--line-strong)'),
+        className: cls('link', `link-${variant}`, back.has(e.id) && 'link-loop', !confirmed && 'unconfirmed', proposalClass(proposal), changeClass(change), shadow && 'ghost', branchClass(branch), on(e.id) && 'hl', !!hl && !on(e.id) && 'dim', sel.edges.includes(e.id) && 'selected'),
+        markerEnd: marker(shadow ? 'var(--line)' : branch ? `var(--branch-${branch.colour})` : loop ? 'var(--path)' : proposal?.state === 'pending' && proposal.kind !== 'remove' ? 'var(--ai)' : change === 'added' ? 'var(--ok)' : change === 'removed' ? 'var(--dead)' : on(e.id) ? 'var(--path)' : 'var(--line-strong)'),
         zIndex: 1,
         data: {
           label: e.label,
+          loop,
+          onHover: (on: boolean) => pointAt('edge', e.id, on),
           wrapY: wrapY(e.from, e.to),
           route: layout.layout.routes?.[`e:${e.id}`],
           branch,
@@ -813,6 +896,8 @@ export function MapGraph(p: GraphProps) {
         if (edge.id.startsWith('e:')) p.onSelect('edges', edge.id.slice(2), e.shiftKey || e.metaKey);
         if (edge.id.startsWith('a:')) p.onSelect('absences', edge.id.slice(2), e.shiftKey || e.metaKey);
       }}
+      onEdgeMouseEnter={(_, edge) => { if (edge.id.startsWith('e:')) pointAt('edge', edge.id.slice(2), true); }}
+      onEdgeMouseLeave={(_, edge) => { if (edge.id.startsWith('e:')) pointAt('edge', edge.id.slice(2), false); }}
       onPaneClick={p.onClear}
       panOnDrag
       elementsSelectable={false}

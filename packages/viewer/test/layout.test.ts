@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseMap } from '@illuminate/core';
-import { branchNames, hasBranches, layoutKey, layoutMap, rowOf, sides, type Box } from '../src/layout';
+import { branchNames, gapLabel, hasBranches, labelWidth, layoutKey, layoutMap, loopCycle, loopsBack, ringsOf, rowOf, sides, type Box, type Layout } from '../src/layout';
 
 const map = (() => {
   const r = parseMap(JSON.parse(readFileSync(fileURLToPath(new URL('../../core/test/fixtures/care-app.map.json', import.meta.url)), 'utf8')));
@@ -338,3 +338,169 @@ describe('ways through on any kind of map', () => {
     expect(layoutKey(renamed)).not.toEqual(layoutKey(twoWays()));
   });
 });
+
+describe('gaps between areas', () => {
+  const cites = [{ file: 'src/a.ts', line: 1, text: 'x' }];
+  const twoAreas = (label: string) => {
+    const r = parseMap({
+      version: 1,
+      question: 'q',
+      areas: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+      nodes: [{ id: 'x', area: 'a', name: 'X', evidence: cites }, { id: 'y', area: 'b', name: 'Y', evidence: cites }],
+      edges: [{ id: 'e', from: 'x', to: 'y', kind: 'then', label, evidence: cites }],
+    });
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    return r.map;
+  };
+  const gap = async (label: string) => {
+    const l = await layoutMap(twoAreas(label));
+    return l.areas.b!.x - (l.areas.a!.x + l.areas.a!.w);
+  };
+
+  it('keeps the usual gap for a label that fits in it', async () => {
+    expect(gapLabel(labelWidth('calls'))).toBe(0);
+    expect(await gap('calls')).toBe(120);
+  });
+
+  it('widens a gap to fit its longest label, with room either side', async () => {
+    const label = 'if it is about what someone sees on the page, guides';
+    expect(await gap(label)).toBeGreaterThanOrEqual(labelWidth(label) + 60);
+  });
+});
+
+describe('loops', () => {
+  // Claude drafts, the draft is read, claims are checked, failures go back to Claude; the checked map is also saved.
+  const cites = [{ file: 'src/a.ts', line: 1, text: 'x' }];
+  const repair = (() => {
+    const r = parseMap({
+      version: 1,
+      question: 'How is a map made?',
+      areas: [{ id: 'x', label: 'X' }],
+      nodes: ['ask', 'draft', 'read', 'check', 'fail', 'save'].map((id) => ({ id, area: 'x', name: id, evidence: cites })),
+      edges: [
+        { id: 'e1', from: 'ask', to: 'draft', kind: 'then', label: 'starts', evidence: cites },
+        { id: 'e2', from: 'draft', to: 'read', kind: 'then', label: 'returns', evidence: cites },
+        { id: 'e3', from: 'read', to: 'check', kind: 'then', label: 'then checks', evidence: cites },
+        { id: 'e4', from: 'check', to: 'fail', kind: 'then', label: 'if any fail', evidence: cites },
+        { id: 'back', from: 'fail', to: 'draft', kind: 'then', label: 'up to twice', evidence: cites },
+        { id: 'e5', from: 'check', to: 'save', kind: 'then', label: 'when they hold', evidence: cites },
+      ],
+    });
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    return r.map;
+  })();
+
+  it('finds only the arrow that goes back', () => {
+    expect([...loopsBack(repair)]).toEqual(['back']);
+    expect([...loopsBack(map)]).toEqual([]);
+  });
+
+  it('gives the round trip a loop closes, in the order things happen, and nothing off it', () => {
+    expect(loopCycle(repair, 'back')).toEqual({ nodes: ['draft', 'read', 'check', 'fail'], edges: ['e2', 'e3', 'e4', 'back'] });
+    expect(loopCycle(repair, 'e3')).toBeNull();
+  });
+});
+
+describe('loops drawn as rings', () => {
+  const cites = [{ file: 'src/a.ts', line: 1, text: 'x' }];
+  const build = (areas: string[], nodes: [string, string][], edges: [string, string][]) => {
+    const r = parseMap({
+      version: 1,
+      question: 'How is a map made?',
+      areas: areas.map((id) => ({ id, label: id })),
+      nodes: nodes.map(([id, area]) => ({ id, area, name: id, evidence: cites })),
+      edges: edges.map(([from, to], i) => ({ id: `e${i}`, from, to, kind: 'then', label: 'then', evidence: cites })),
+    });
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    return r.map;
+  };
+  // Claude drafts and fixes; the checker reads and checks. The ring comes back into Claude's area at `fix`, not at
+  // `draft` where it starts.
+  const across = build(['claude', 'checker', 'out'], [['ask', 'claude'], ['draft', 'claude'], ['fix', 'claude'], ['read', 'checker'], ['check', 'checker'], ['save', 'out']], [
+    ['ask', 'draft'], ['draft', 'read'], ['read', 'check'], ['check', 'fix'], ['fix', 'draft'], ['check', 'save'],
+  ]);
+  // The same loop, all in one area.
+  const inOne = build(['x'], [['ask', 'x'], ['draft', 'x'], ['read', 'x'], ['check', 'x'], ['fail', 'x'], ['save', 'x']], [
+    ['ask', 'draft'], ['draft', 'read'], ['read', 'check'], ['check', 'fail'], ['fail', 'draft'], ['check', 'save'],
+  ]);
+  const at = (map: typeof across, l: Layout, id: string): Box => {
+    const b = l.nodes[id]!;
+    const a = l.areas[map.nodes.find((n) => n.id === id)!.area]!;
+    return { ...b, x: b.x + a.x, y: b.y + a.y };
+  };
+  const mid = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+  const sound = (map: typeof across, l: Layout) => {
+    for (const n of map.nodes) {
+      const b = l.nodes[n.id]!;
+      const a = l.areas[n.area]!;
+      expect(b.x).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.w).toBeLessThanOrEqual(a.w);
+      expect(b.y + b.h).toBeLessThanOrEqual(a.h);
+    }
+    const boxes = map.nodes.map((n) => at(map, l, n.id));
+    for (const [i, p] of boxes.entries()) for (const q of boxes.slice(i + 1)) expect(p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h).toBe(false);
+  };
+
+  it('finds a loop as a ring, in the order you go round, starting where it starts', () => {
+    expect(ringsOf(across)).toEqual([{ order: ['draft', 'read', 'check', 'fix'], areas: ['claude', 'checker'] }]);
+    expect(ringsOf(inOne)).toEqual([{ order: ['draft', 'read', 'check', 'fail'], areas: ['x'] }]);
+    expect(ringsOf(map)).toEqual([]);
+  });
+
+  it('leaves out loops it can\'t draw cleanly: through three areas, longer than 8, or in an area that has one already', () => {
+    const three = build(['a', 'b', 'c'], [['p', 'a'], ['q', 'b'], ['r', 'c']], [['p', 'q'], ['q', 'r'], ['r', 'p']]);
+    expect(ringsOf(three)).toEqual([]);
+    const ids = Array.from({ length: 9 }, (_, i) => `n${i}`);
+    const long = build(['a'], ids.map((id) => [id, 'a']), ids.map((id, i) => [id, ids[(i + 1) % ids.length]!]));
+    expect(ringsOf(long)).toEqual([]);
+    const two = build(['a'], [['p', 'a'], ['q', 'a'], ['r', 'a'], ['s', 'a']], [['p', 'q'], ['q', 'p'], ['q', 'r'], ['r', 's'], ['s', 'r']]);
+    expect(ringsOf(two)).toHaveLength(1);
+  });
+
+  it('draws a ring across two areas round the gap between them, without its arrows crossing', async () => {
+    const l = await layoutMap(across);
+    sound(across, l);
+    expect(l.rings).toEqual([['draft', 'read', 'check', 'fix']]);
+    // The area it starts in on the left, the other on the right, lined up.
+    expect(l.areas.claude!.x + l.areas.claude!.w).toBeLessThan(l.areas.checker!.x);
+    expect(l.areas.claude!.y).toBe(l.areas.checker!.y);
+    // Up the left side (fix, then draft above it), across the top, down the right side, and back across the bottom.
+    const [draft, fix, read, check] = ['draft', 'fix', 'read', 'check'].map((id) => mid(at(across, l, id)));
+    expect(draft!.y).toBeLessThan(fix!.y);
+    expect(read!.y).toBeLessThan(check!.y);
+    expect(Math.abs(draft!.y - read!.y)).toBeLessThan(10);
+    expect(Math.abs(fix!.y - check!.y)).toBeLessThan(10);
+    expect(sides(across, l, 'draft', 'read')).toEqual(['r', 'l']);
+    expect(sides(across, l, 'check', 'fix')).toEqual(['l', 'r']);
+    expect(sides(across, l, 'fix', 'draft')).toEqual(['t', 'b']);
+  });
+
+  it('bows a long side of a ring out from the middle, so it reads round', async () => {
+    const m = build(['claude', 'checker'], [['draft', 'claude'], ['read', 'checker'], ['check', 'checker'], ['judge', 'checker']], [
+      ['draft', 'read'], ['read', 'check'], ['check', 'judge'], ['judge', 'draft'],
+    ]);
+    const l = await layoutMap(m);
+    sound(m, l);
+    const [read, check, judge] = ['read', 'check', 'judge'].map((id) => at(m, l, id));
+    expect(check!.x).toBeGreaterThan(read!.x);
+    expect(check!.x).toBeGreaterThan(judge!.x);
+    expect(read!.x).toBeCloseTo(judge!.x);
+  });
+
+  it('draws a ring inside one area as two columns, up the left and down the right', async () => {
+    const l = await layoutMap(inOne);
+    sound(inOne, l);
+    const [draft, read, check, fail] = ['draft', 'read', 'check', 'fail'].map((id) => mid(at(inOne, l, id)));
+    expect(read!.y).toBeLessThan(draft!.y);
+    expect(check!.y).toBeLessThan(fail!.y);
+    expect(check!.x).toBeGreaterThan(read!.x + NODE_HALF);
+    expect(sides(inOne, l, 'read', 'check')).toEqual(['r', 'l']);
+    expect(sides(inOne, l, 'fail', 'draft')).toEqual(['l', 'r']);
+  });
+
+  it('lays a map with no loop out with no rings', async () => {
+    expect((await layoutMap(map)).rings).toBeUndefined();
+  });
+});
+
+const NODE_HALF = 116;

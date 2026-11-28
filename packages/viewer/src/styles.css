@@ -160,6 +160,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .link-label:hover { color: var(--ink); }
 .link-label.hl { color: var(--ink); font-weight: 600; }
+/* Pointed at (pointAt in graph.tsx): lit like the path an answer lights, without dimming anything else. */
+.step.pointed { background: var(--lamp-soft); box-shadow: 0 0 0 4px var(--lamp-glow); }
+.react-flow__edge.link.pointed .react-flow__edge-path { stroke: var(--path); stroke-width: 2.4; }
+.link-label.pointed { color: var(--ink); font-weight: 600; }
 .link-label.link-absence { color: var(--dead); font-weight: 600; background: transparent; padding: 0; }
 .link-label.link-absence .link-text { background: var(--bg); border-radius: 8px; padding: 2px 7px 2px 2px; }
 .gap-q {
@@ -417,6 +421,12 @@ body.resizing-bubble { cursor: nwse-resize; user-select: none; }
 .react-flow__edge.link.proposal-remove .react-flow__edge-path { stroke-dasharray: 2 5; }
 .react-flow__edge.link.proposal-remove.proposal-done .react-flow__edge-path { opacity: 0.45; }
 .link-label.proposal-pending { color: var(--ai); }
+/* An arrow back to an earlier step (loopsBack in layout.ts): a round, dotted arc, so a loop can't be mistaken for a
+   step. Dots (round caps) rather than dashes, which already mean proposed or unconfirmed. */
+.react-flow__edge.link.link-loop .react-flow__edge-path { stroke: var(--path); stroke-width: 2.2; stroke-dasharray: 0.1 6; stroke-linecap: round; }
+.react-flow__edge.link.link-loop.dim .react-flow__edge-path { stroke-opacity: 0.35; }
+.loop-note { margin: 0; color: var(--muted); }
+.loop-note strong { color: var(--ink); }
 /* With the change made (the proposal's own view, plan.ts): what is new is drawn solid, as part of the code, with a
    "New" badge; only "Both" keeps the dashed look of something proposed on top. */
 .step.proposal-pending.proposal-quiet, .step.proposal-add.proposal-pending.proposal-quiet { border-style: solid; }

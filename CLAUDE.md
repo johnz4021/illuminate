@@ -136,6 +136,21 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   way to where they meet. A wrapper gets no box of its own: it folds into the box it serves (like any step that hands
   on), and when it fills in or changes what it passes (the owner, a mode), that box's explanation says so and cites
   the wrapper's line, so its code opens with the box. Both are Claude's judgement, not checked.
+- **Gaps between areas** (`gapLabel` in `viewer/src/layout.ts`): the area layout tells ELK the widest label on the
+  arrows between each pair of areas, so a gap with a long label widens to fit it (with a margin each side) and the rest
+  stay at 120px. ELK counts a label only when it has text, and leaves 120px on both sides of it, hence the arithmetic.
+- **Loops** (`loopsBack` and `loopCycle` in `viewer/src/layout.ts`): an arrow that goes back to an earlier step (by
+  `timeColumns`: to a box that comes no later than its own) closes a loop. On area maps it is drawn as a round, dotted
+  half-ellipse over the boxes (or out to the right of two boxes in a column), not a straight arrow; a loop of up to 8
+  boxes in one or two areas is laid out as a ring instead (`ringsOf`: its boxes in facing columns either side of the
+  gap between its areas, bowed out), and its arrows keep their usual paths, dotted where they go back. Selecting a loop
+  arrow lights the whole round trip, and its bubble names the steps. Found by code, so the format is unchanged;
+  journeys and timelines route their own arrows.
+- **Pointing** (`pointAt` in `graph.tsx`): after a 150ms pause, pointing at a box or an arrow lights just that box or
+  arrow; pointing at any arrow of a loop lights the whole round trip. Nothing dims, and whatever else is lit (an
+  answer's path, a walkthrough stop) stays as it is. It's a `pointed` class put straight on the elements, not React
+  state: changing the arrows React Flow draws rebuilds all of them, and an arrow rebuilt under the cursor makes the
+  cursor blink.
 - **Arrow labels** (`viewer/src/labels.ts`): once a layout is drawn, each label is checked against the boxes and the
   labels placed before it, and slides along its own arrow to the first clear spot; with none it becomes a small "⋯" pill
   (kept off boxes and other labels where it fits) that shows its words when pointed at or when the arrow is selected. A missing connection's label is placed first and never becomes a dot; area titles

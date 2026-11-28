@@ -25,6 +25,8 @@ export type Layout = {
   branches?: string[];
   /** A timeline: each area a lane across the map, time left to right (`layoutLanes`). */
   lanes?: boolean;
+  /** Loops drawn as rings (`ringsOf`): each ring's boxes, in the order you go round. Arrows between them aren't arcs. */
+  rings?: string[][];
 };
 
 export type Point = [number, number];
@@ -576,10 +578,122 @@ async function layoutLanes(map: CodeMap, extra: readonly ExtraEdge[]): Promise<L
   return { areas, nodes, width, height: Math.max(0, y - BAND_GAP), lanes: true };
 }
 
+/**
+ * Loops to draw as rings: each group of boxes that cycle into each other (a strongly connected group, at most 8), in
+ * the order you go round, starting at the one that comes first. Only rings the area layout can draw cleanly are kept:
+ * all in one area, or in two areas with the ring passing from one to the other and back once. An area takes part in
+ * at most one ring.
+ */
+export function ringsOf(map: CodeMap): { order: string[]; areas: string[] }[] {
+  const ids = map.nodes.map((n) => n.id);
+  const out = new Map<string, string[]>();
+  for (const e of map.edges) if (e.from !== e.to) (out.get(e.from) ?? out.set(e.from, []).get(e.from)!).push(e.to);
+  // Strongly connected groups (Tarjan).
+  let index = 0;
+  const idx = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const on = new Set<string>();
+  const groups: string[][] = [];
+  const visit = (v: string) => {
+    idx.set(v, index); low.set(v, index); index++; stack.push(v); on.add(v);
+    for (const w of out.get(v) ?? []) {
+      if (!idx.has(w)) { visit(w); low.set(v, Math.min(low.get(v)!, low.get(w)!)); }
+      else if (on.has(w)) low.set(v, Math.min(low.get(v)!, idx.get(w)!));
+    }
+    if (low.get(v) === idx.get(v)) {
+      const g: string[] = [];
+      for (let w = stack.pop()!; ; w = stack.pop()!) { on.delete(w); g.push(w); if (w === v) break; }
+      groups.push(g);
+    }
+  };
+  for (const v of ids) if (!idx.has(v)) visit(v);
+  const col = timeColumns(ids, map.edges.map((e) => ({ from: e.from, to: e.to })));
+  const areaOf = new Map(map.nodes.map((n) => [n.id, n.area]));
+  const used = new Set<string>();
+  const rings: { order: string[]; areas: string[] }[] = [];
+  for (const g of groups) {
+    if (g.length < 2 || g.length > 8) continue;
+    const inG = new Set(g);
+    const byTime = [...g].sort((a, b) => (col.get(a) ?? 0) - (col.get(b) ?? 0) || ids.indexOf(a) - ids.indexOf(b));
+    // Go round: from the first box, follow arrows within the group to the next box not yet visited.
+    const order = [byTime[0]!];
+    for (let cur = byTime[0]!; ; ) {
+      const next = byTime.find((n) => !order.includes(n) && (out.get(cur) ?? []).includes(n));
+      if (!next) break;
+      order.push(next); cur = next;
+    }
+    for (const n of byTime) if (!order.includes(n)) order.push(n);
+    // The areas the ring passes through, as runs of boxes; the last run joins the first when it's the same area.
+    const runs: string[] = [];
+    for (const n of order) if (runs[runs.length - 1] !== areaOf.get(n)) runs.push(areaOf.get(n)!);
+    if (runs.length > 1 && runs[0] === runs[runs.length - 1]) runs.pop();
+    if (runs.length > 2 || runs.some((a) => used.has(a)) || !inG.size) continue;
+    for (const a of runs) used.add(a);
+    rings.push({ order, areas: runs });
+  }
+  return rings;
+}
+
+/** How far the middle of a ring's column bows out, so the ring reads round rather than as two straight columns. */
+const RING_BULGE = 70;
+
+/**
+ * An area with part of a ring in it: its other boxes laid out as usual, and the ring's boxes in a column on the side
+ * the ring turns about (`side`), top to bottom in the order given, the middle ones bowed away from that side.
+ */
+async function layoutRingArea(engine: Engine, areaId: string, others: readonly { id: string }[], inside: readonly { id: string; from: string; to: string }[], column: readonly string[], side: 'left' | 'right', drop: number) {
+  const rest = others.length ? await layoutArea(engine, areaId, others, inside.filter((l) => others.some((o) => o.id === l.from) && others.some((o) => o.id === l.to))) : null;
+  const nodes: Record<string, Box> = {};
+  const restW = rest ? rest.size.w - PAD.side : 0;
+  // The column sits after the other boxes when the ring turns to the right, before them when it turns to the left.
+  const colX = side === 'right' ? (rest ? restW + COL_GAP : PAD.side) + RING_BULGE : PAD.side;
+  const shift = side === 'left' && rest ? NODE_W + COL_GAP + RING_BULGE : 0;
+  if (rest) for (const [id, b] of Object.entries(rest.nodes)) nodes[id] = { ...b, x: b.x + shift };
+  column.forEach((id, i) => {
+    const bow = RING_BULGE * Math.sin((Math.PI * (i + 0.5)) / column.length);
+    nodes[id] = { x: colX + (side === 'right' ? -bow : bow), y: PAD.top + drop + i * (NODE_H + ROW_GAP), w: NODE_W, h: NODE_H };
+  });
+  const boxes = Object.values(nodes);
+  return { nodes, size: { w: Math.max(...boxes.map((b) => b.x + b.w)) + PAD.side, h: Math.max(...boxes.map((b) => b.y + b.h), rest ? rest.size.h - PAD.bottom : 0) + PAD.bottom } };
+}
+
 async function layoutWhole(map: CodeMap, extra: readonly ExtraEdge[]): Promise<Layout> {
   const engine = await getElk();
   const areaOf = new Map(map.nodes.map((n) => [n.id, n.area]));
   const all = links(map, extra);
+
+  // Loops drawn as rings (`ringsOf`). A ring across two areas turns about the gap between them: the area it starts in
+  // goes on the left with its part of the ring up its right side, the other on the right with its part down its left
+  // side. A ring inside one area is two columns in it, up the left and down the right.
+  const rings = ringsOf(map);
+  const ringPart = new Map<string, { column: string[]; side: 'left' | 'right'; drop: number }[]>();
+  const ringPairs = new Map<string, string>(); // area on the left → area on the right
+  for (const r of rings) {
+    const inArea = (a: string) => r.order.filter((id) => areaOf.get(id) === a);
+    if (r.areas.length === 2) {
+      const [l, rt] = r.areas as [string, string];
+      // Clockwise: up the left side (so its part runs bottom to top), across, down the right side. The ring starts in
+      // the left area, but its part there begins where the ring comes back from the right: the boxes after the right
+      // area's run come first (`fix` in draft → read → check → fix), then the ones it starts with.
+      const firstRight = r.order.findIndex((id) => areaOf.get(id) === rt);
+      const lastRight = r.order.length - 1 - [...r.order].reverse().findIndex((id) => areaOf.get(id) === rt);
+      const left = [...r.order.slice(lastRight + 1), ...r.order.slice(0, firstRight)].reverse();
+      const right = inArea(rt);
+      const tall = Math.max(left.length, right.length);
+      const drop = (n: number) => ((tall - n) * (NODE_H + ROW_GAP)) / 2;
+      ringPart.set(l, [{ column: left, side: 'right', drop: drop(left.length) }]);
+      ringPart.set(rt, [{ column: right, side: 'left', drop: drop(right.length) }]);
+      ringPairs.set(l, rt);
+    } else {
+      const half = Math.ceil(r.order.length / 2);
+      const up = r.order.slice(0, half).reverse();
+      const down = r.order.slice(half);
+      const tall = Math.max(up.length, down.length);
+      const drop = (n: number) => ((tall - n) * (NODE_H + ROW_GAP)) / 2;
+      ringPart.set(r.areas[0]!, [{ column: up, side: 'right', drop: drop(up.length) }, { column: down, side: 'left', drop: drop(down.length) }]);
+    }
+  }
 
   // Pass 1: each area on its own.
   const nodes: Record<string, Box> = {};
@@ -588,27 +702,135 @@ async function layoutWhole(map: CodeMap, extra: readonly ExtraEdge[]): Promise<L
     const members = map.nodes.filter((n) => n.area === area.id);
     if (!members.length) continue;
     const inside = all.filter((l) => areaOf.get(l.from) === area.id && areaOf.get(l.to) === area.id);
+    const parts = ringPart.get(area.id);
+    if (parts?.length === 1) {
+      const p0 = parts[0]!;
+      const out = await layoutRingArea(engine, area.id, members.filter((n) => !p0.column.includes(n.id)), inside, p0.column, p0.side, p0.drop);
+      Object.assign(nodes, out.nodes);
+      sizes[area.id] = out.size;
+      continue;
+    }
+    if (parts?.length === 2) {
+      // A ring inside one area: its first half up a column, then down a second column to its right.
+      const [up, down] = parts as [(typeof parts)[0], (typeof parts)[0]];
+      const ring = new Set([...up.column, ...down.column]);
+      const out = await layoutRingArea(engine, area.id, members.filter((n) => !ring.has(n.id)), inside, up.column, 'right', up.drop);
+      const x = Math.max(...up.column.map((id) => out.nodes[id]!.x)) + NODE_W + COL_GAP + RING_BULGE;
+      down.column.forEach((id, i) => {
+        const bow = RING_BULGE * Math.sin((Math.PI * (i + 0.5)) / down.column.length);
+        out.nodes[id] = { x: x + bow, y: PAD.top + down.drop + i * (NODE_H + ROW_GAP), w: NODE_W, h: NODE_H };
+      });
+      Object.assign(nodes, out.nodes);
+      const boxes = Object.values(out.nodes);
+      sizes[area.id] = { w: Math.max(...boxes.map((b) => b.x + b.w)) + PAD.side, h: Math.max(out.size.h, ...boxes.map((b) => b.y + b.h + PAD.bottom)) };
+      continue;
+    }
     const out = await layoutArea(engine, area.id, members, inside);
     Object.assign(nodes, out.nodes);
     sizes[area.id] = out.size;
   }
 
   // Pass 2: the areas, left to right, joined by the arrows that cross between them (one per pair is enough).
-  const pairs = new Map<string, { from: string; to: string }>();
+  // Each pair carries the widest label of the arrows between those two areas, so the layout widens only the gaps that
+  // long labels have to fit in, instead of every gap being the same 120px (`gapLabel`).
+  const pairs = new Map<string, { from: string; to: string; label: number }>();
+  const labelOf = new Map(map.edges.map((e) => [`${e.from}>${e.to}`, e.label]));
   for (const l of all) {
     const from = areaOf.get(l.from)!;
     const to = areaOf.get(l.to)!;
-    if (from !== to && sizes[from] && sizes[to]) pairs.set(`${from}>${to}`, { from, to });
+    if (from === to || !sizes[from] || !sizes[to]) continue;
+    // A ring's two areas go left to right in the ring's direction; the arrow back across doesn't decide their order.
+    if (ringPairs.get(to) === from) continue;
+    const key = `${from}>${to}`;
+    const w = labelWidth(labelOf.get(`${l.from}>${l.to}`) ?? '');
+    pairs.set(key, { from, to, label: Math.max(pairs.get(key)?.label ?? 0, w) });
   }
   const out = await engine.layout({
     id: 'root',
     layoutOptions: { ...LAYERED, 'elk.direction': 'RIGHT', 'elk.layered.spacing.nodeNodeBetweenLayers': '120', 'elk.spacing.nodeNode': '48', 'elk.spacing.componentComponent': '64' },
     children: map.areas.filter((a) => sizes[a.id]).map((a) => ({ id: a.id, width: sizes[a.id]!.w, height: sizes[a.id]!.h })),
-    edges: [...pairs.values()].map((p, i): ElkExtendedEdge => ({ id: `p${i}`, sources: [p.from], targets: [p.to] })),
+    edges: [...pairs.values()].map((p, i): ElkExtendedEdge => {
+      const w = gapLabel(p.label);
+      return { id: `p${i}`, sources: [p.from], targets: [p.to], ...(w ? { labels: [{ id: `p${i}l`, text: ' ', width: w, height: LABEL_H }] } : {}) };
+    }),
   });
   const areas: Record<string, Box> = {};
   for (const c of out.children ?? []) areas[c.id] = { x: c.x ?? 0, y: c.y ?? 0, w: c.width ?? 0, h: c.height ?? 0 };
-  return { areas, nodes, width: out.width ?? 0, height: out.height ?? 0 };
+  // Line a ring's two areas up so its two sides face each other, when moving the right-hand one doesn't land it on
+  // another area.
+  for (const [l, rt] of ringPairs) {
+    const L = areas[l];
+    const R = areas[rt];
+    if (!L || !R) continue;
+    const dy = L.y - R.y;
+    const moved = { ...R, y: R.y + dy };
+    const clash = Object.entries(areas).some(([id, b]) => id !== rt && id !== l && moved.x < b.x + b.w && b.x < moved.x + moved.w && moved.y < b.y + b.h && b.y < moved.y + moved.h);
+    if (!clash) areas[rt] = moved;
+  }
+  const all2 = Object.values(areas);
+  const top = Math.min(0, ...all2.map((b) => b.y));
+  if (top < 0) for (const b of all2) b.y -= top;
+  return {
+    areas,
+    nodes,
+    width: Math.max(out.width ?? 0, ...all2.map((b) => b.x + b.w)),
+    height: Math.max(out.height ?? 0, ...all2.map((b) => b.y + b.h)),
+    ...(rings.length ? { rings: rings.map((r) => r.order) } : {}),
+  };
+}
+
+/** A label's height on the map, and roughly its width from its words (12.5px text, 7px of padding each side). */
+const LABEL_H = 24;
+export const labelWidth = (text: string): number => (text ? Math.ceil(text.length * 6.8 + 16) : 0);
+/** Room kept on each side of a label in a gap between areas. */
+const LABEL_MARGIN = 40;
+/**
+ * The width to give ELK for the widest label in a gap so the gap comes out as that label plus a margin each side. ELK
+ * puts a label in a layer of its own, with the usual 120px between layers on both sides (a gap of 240 plus the
+ * label), so it is given the label less what that already makes room for. A label short enough for the usual 120px
+ * gets none: the gap stays as it was.
+ */
+export function gapLabel(width: number): number {
+  return Math.max(0, width + 2 * LABEL_MARGIN - 2 * 120);
+}
+
+/**
+ * The arrows that go back to an earlier step: the ones that close a loop (a repair round, a retry, a reply to whoever
+ * asked). Found by when each box happens (`timeColumns`): following the arrows from the start, an arrow to a box that
+ * comes no later than its own is going back. Drawn as an arc with ↩ on the label, so a loop reads as one.
+ */
+export function loopsBack(map: CodeMap): Set<string> {
+  const col = timeColumns(map.nodes.map((n) => n.id), map.edges.map((e) => ({ from: e.from, to: e.to })));
+  return new Set(map.edges.filter((e) => e.from !== e.to && (col.get(e.to) ?? 0) <= (col.get(e.from) ?? 0)).map((e) => e.id));
+}
+
+/**
+ * The round trip a loop arrow closes: the boxes on the way from where it returns to, through to where it leaves (in the
+ * order things happen), and the arrows between them, the loop arrow included. Null for an arrow that isn't a loop.
+ */
+export function loopCycle(map: CodeMap, edgeId: string): { nodes: string[]; edges: string[] } | null {
+  const back = map.edges.find((e) => e.id === edgeId);
+  if (!back || !loopsBack(map).has(edgeId)) return null;
+  const others = map.edges.filter((e) => e.id !== edgeId);
+  const reach = (start: string, step: (e: (typeof others)[number]) => [string, string]) => {
+    const seen = new Set([start]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const e of others) {
+        const [a, b] = step(e);
+        if (seen.has(a) && !seen.has(b)) { seen.add(b); grew = true; }
+      }
+    }
+    return seen;
+  };
+  // On some path from where the loop returns to, forward to where it leaves.
+  const fromStart = reach(back.to, (e) => [e.from, e.to]);
+  const toEnd = reach(back.from, (e) => [e.to, e.from]);
+  const inLoop = new Set([...fromStart].filter((id) => toEnd.has(id)));
+  const col = timeColumns(map.nodes.map((n) => n.id), map.edges.map((e) => ({ from: e.from, to: e.to })));
+  const nodes = map.nodes.map((n) => n.id).filter((id) => inLoop.has(id)).sort((a, b) => (col.get(a) ?? 0) - (col.get(b) ?? 0));
+  const edges = [...others.filter((e) => inLoop.has(e.from) && inLoop.has(e.to)).map((e) => e.id), edgeId];
+  return { nodes, edges };
 }
 
 /** Which sides an arrow leaves and enters by: down within an area, across between areas side by side. */
@@ -640,7 +862,10 @@ export function sides(map: CodeMap, layout: Layout, from: string, to: string): [
   const dx = q.x - p.x;
   const dy = q.y - p.y;
   // In lanes, boxes of one area sit side by side in time, so only boxes in the same column are joined top to bottom.
-  if ((!layout.lanes && areaOf(from) === areaOf(to)) || Math.abs(dx) < NODE_W * 0.75) return dy >= 0 ? ['b', 't'] : ['t', 'b'];
+  // Across between a ring's two columns, even inside one area, so the ring stays round.
+  const ring = layout.rings?.find((r) => r.includes(from));
+  const acrossRing = !!ring && ring.includes(to) && Math.abs(dx) >= NODE_W * 0.75;
+  if ((!layout.lanes && !acrossRing && areaOf(from) === areaOf(to)) || Math.abs(dx) < NODE_W * 0.75) return dy >= 0 ? ['b', 't'] : ['t', 'b'];
   return dx >= 0 ? ['r', 'l'] : ['l', 'r'];
 }
 
