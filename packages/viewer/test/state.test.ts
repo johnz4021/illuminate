@@ -64,6 +64,14 @@ describe('reducer', () => {
     expect(s.tour).toBe(1); // clamped to the last stop
   });
 
+  it('leaving the tour leaves nothing of it lit', () => {
+    let s = reducer(ready(), { type: 'tour', stop: 1 });
+    expect(currentView(s)!.highlight.length).toBeGreaterThan(0);
+    s = reducer(s, { type: 'tour', stop: null });
+    expect(s.tour).toBeNull();
+    expect(currentView(s)).toEqual({ focus: null, highlight: [] });
+  });
+
   it('an answer leaves the tour, shows itself, and moves the map to what it is about', () => {
     let s = reducer(ready(), { type: 'tour', stop: 0 });
     s = reducer(s, { type: 'event', event: { type: 'answer', mapId: 'patient-converts', answer: answer({ added: ['n9'] }) } });

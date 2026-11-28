@@ -240,7 +240,9 @@ export function reducer(s: State, a: Action): State {
     case 'clearSelection':
       return { ...s, selection: emptySel() };
     case 'tour': {
-      if (a.stop === null || !s.map) return { ...s, tour: null, peek: false };
+      if (!s.map) return { ...s, tour: null, peek: false };
+      // Leaving the walkthrough leaves nothing of it lit: the last stop's highlight goes with it.
+      if (a.stop === null) return s.tour === null ? s : pushView({ ...s, tour: null, peek: false }, { focus: null, highlight: [] });
       const stop = Math.max(0, Math.min(a.stop, s.map.tour.length - 1));
       return pushView({ ...s, tour: stop, selection: emptySel() }, stopView(s.map, stop));
     }
