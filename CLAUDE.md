@@ -141,9 +141,14 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   stay at 120px. ELK counts a label only when it has text, and leaves 120px on both sides of it, hence the arithmetic.
 - **Loops** (`loopsBack` and `loopCycle` in `viewer/src/layout.ts`): an arrow that goes back to an earlier step (by
   `timeColumns`: to a box that comes no later than its own) closes a loop. On area maps it is drawn as a round, dotted
-  half-ellipse over the boxes (or out to the right of two boxes in a column), not a straight arrow; a loop of up to 8
-  boxes in one or two areas is laid out as a ring instead (`ringsOf`: its boxes in facing columns either side of the
-  gap between its areas, bowed out), and its arrows keep their usual paths, dotted where they go back. Selecting a loop
+  half-ellipse over two boxes in a row (or out to the right of two boxes in a column), not a straight arrow; with its
+  ends a row and a column apart, an arc would drop behind the boxes between them, so it keeps its usual path, dotted. A loop of 3
+  to 8 boxes in one or two areas is laid out as a ring instead (`ringsOf`: its boxes in facing columns either side of
+  the gap between its areas, bowed out), and its arrows keep their usual paths, dotted where they go back. Two boxes
+  going back and forth stay as they are. Of a ring's two areas, the one first in the flow goes on the left; a first
+  ELK run with stand-in sizes (area order depends only on the arrows) says whether the layout would put them so anyway,
+  and only if not is the arrow back left out of it, since leaving arrows out can reorder other areas. A ring stays
+  one when an answer adds to the map. Selecting a loop
   arrow lights the whole round trip, and its bubble names the steps. Found by code, so the format is unchanged;
   journeys and timelines route their own arrows.
 - **Pointing** (`pointAt` in `graph.tsx`): after a 150ms pause, pointing at a box or an arrow lights just that box or

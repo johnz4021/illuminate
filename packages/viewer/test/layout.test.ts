@@ -447,13 +447,15 @@ describe('loops drawn as rings', () => {
     expect(ringsOf(map)).toEqual([]);
   });
 
-  it('leaves out loops it can\'t draw cleanly: through three areas, longer than 8, or in an area that has one already', () => {
+  it('leaves out loops it can\'t draw cleanly or that gain nothing: through three areas, longer than 8, two boxes, or in an area that has one already', () => {
+    const pair = build(['a'], [['p', 'a'], ['q', 'a']], [['p', 'q'], ['q', 'p']]);
+    expect(ringsOf(pair)).toEqual([]);
     const three = build(['a', 'b', 'c'], [['p', 'a'], ['q', 'b'], ['r', 'c']], [['p', 'q'], ['q', 'r'], ['r', 'p']]);
     expect(ringsOf(three)).toEqual([]);
     const ids = Array.from({ length: 9 }, (_, i) => `n${i}`);
     const long = build(['a'], ids.map((id) => [id, 'a']), ids.map((id, i) => [id, ids[(i + 1) % ids.length]!]));
     expect(ringsOf(long)).toEqual([]);
-    const two = build(['a'], [['p', 'a'], ['q', 'a'], ['r', 'a'], ['s', 'a']], [['p', 'q'], ['q', 'p'], ['q', 'r'], ['r', 's'], ['s', 'r']]);
+    const two = build(['a'], ['p', 'q', 'r', 's', 't', 'u'].map((id) => [id, 'a'] as [string, string]), [['p', 'q'], ['q', 'r'], ['r', 'p'], ['r', 's'], ['s', 't'], ['t', 'u'], ['u', 's']]);
     expect(ringsOf(two)).toHaveLength(1);
   });
 
@@ -473,6 +475,20 @@ describe('loops drawn as rings', () => {
     expect(sides(across, l, 'draft', 'read')).toEqual(['r', 'l']);
     expect(sides(across, l, 'check', 'fix')).toEqual(['l', 'r']);
     expect(sides(across, l, 'fix', 'draft')).toEqual(['t', 'b']);
+  });
+
+  it('keeps the flow left to right when the ring starts in the area the flow reaches second', async () => {
+    // The server starts sign-up and writes to the chain; the ring is registering on the chain, then deciding and
+    // waiting on the server.
+    const m = build(['dash', 'server', 'chain'], [['form', 'dash'], ['start', 'server'], ['create', 'chain'], ['wait', 'server'], ['register', 'chain'], ['retry', 'server'], ['backoff', 'server'], ['fail', 'server'], ['shown', 'dash']], [
+      ['form', 'start'], ['start', 'create'], ['create', 'wait'], ['wait', 'register'], ['register', 'retry'], ['retry', 'backoff'], ['backoff', 'register'], ['retry', 'fail'], ['fail', 'shown'],
+    ]);
+    expect(ringsOf(m)).toEqual([{ order: ['register', 'retry', 'backoff'], areas: ['chain', 'server'] }]);
+    const l = await layoutMap(m);
+    sound(m, l);
+    expect(l.areas.dash!.x).toBeLessThan(l.areas.server!.x);
+    expect(l.areas.server!.x + l.areas.server!.w).toBeLessThan(l.areas.chain!.x);
+    expect(sides(m, l, 'retry', 'register')).toEqual(['r', 'l']);
   });
 
   it('bows a long side of a ring out from the middle, so it reads round', async () => {
@@ -496,6 +512,15 @@ describe('loops drawn as rings', () => {
     expect(check!.x).toBeGreaterThan(read!.x + NODE_HALF);
     expect(sides(inOne, l, 'read', 'check')).toEqual(['r', 'l']);
     expect(sides(inOne, l, 'fail', 'draft')).toEqual(['l', 'r']);
+  });
+
+  it('keeps a ring when an answer adds to the map', async () => {
+    const r = parseMap({ ...across, nodes: [...across.nodes, { id: 'more', area: 'checker', name: 'more', evidence: cites }], edges: [...across.edges, { id: 'more-e', from: 'check', to: 'more', kind: 'then', label: 'then', evidence: cites }] });
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    const before = await layoutMap(across);
+    const after = await layoutMap(r.map, [], new Set(['more', 'more-e']));
+    expect(after.rings).toEqual(before.rings);
+    for (const id of ['draft', 'read', 'check', 'fix']) expect(after.nodes[id]).toEqual(before.nodes[id]);
   });
 
   it('lays a map with no loop out with no rings', async () => {

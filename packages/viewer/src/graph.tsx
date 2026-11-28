@@ -21,7 +21,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { placeLabels, type LabelInput, type LabelPlace, type Rect } from './labels';
-import { JOURNEY_ROW_GAP, layoutKey, layoutMap, loopCycle, loopsBack, NODE_W, rowOf, sides, type ExtraEdge, type Layout, type Route } from './layout';
+import { JOURNEY_ROW_GAP, layoutKey, layoutMap, loopCycle, loopsBack, NODE_H, NODE_W, rowOf, sides, type ExtraEdge, type Layout, type Route } from './layout';
 import type { Sel, View } from './state';
 import { ScreenThumb } from './screen';
 import { planGhost, planLabel, planMarks, planViews, type Plan } from './plan';
@@ -676,8 +676,16 @@ export function MapGraph(p: GraphProps) {
     // A loop drawn as a ring (`ringsOf`) is round already: its arrows take the usual path, only dotted.
     const ringOf = new Map((layout.layout.rings ?? []).flatMap((r, i) => r.map((id) => [id, i] as const)));
     const inRing = (e: { from: string; to: string }) => ringOf.has(e.from) && ringOf.get(e.from) === ringOf.get(e.to);
-    const loopOf = (e: { id: string; from: string; to: string }): 'over' | 'side' | undefined =>
-      back.has(e.id) && !inRing(e) ? (Math.abs(centre(e.to).x - centre(e.from).x) < NODE_W * 0.75 ? 'side' : 'over') : undefined;
+    // Otherwise a loop arrow gets a round arc only where one stays clear of the boxes: over the top of two boxes in a
+    // row, or out to the side of two in a column. Ends a row apart and a column apart would need the arc to drop
+    // behind whatever sits between them, so the arrow keeps its usual path, dotted.
+    const loopOf = (e: { id: string; from: string; to: string }): 'over' | 'side' | undefined => {
+      if (!back.has(e.id) || inRing(e)) return undefined;
+      const dx = Math.abs(centre(e.to).x - centre(e.from).x);
+      const dy = Math.abs(centre(e.to).y - centre(e.from).y);
+      if (dx < NODE_W * 0.75) return 'side';
+      return dy < NODE_H / 2 ? 'over' : undefined;
+    };
     const out: LinkEdgeT[] = p.map.edges.map((e) => {
       const confirmed = !!p.report && p.report.edges[e.id]?.status !== 'unconfirmed';
       const loop = loopOf(e);
