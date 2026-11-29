@@ -16,13 +16,11 @@
 // Channels: https://code.claude.com/docs/en/channels-reference · long-running MCP calls: https://code.claude.com/docs/en/mcp
 //
 // Codex starts the same server (it names itself in the initialize request; host.ts), and there it works differently:
-// - no listening: Codex can't background a call or be woken, so a question about the map is asked in the Codex chat
-//   and comes in through `illuminate_ask`, which takes what is selected on the page and waits for the answer's request
-//   like `illuminate_map` does;
-// - no call waits longer than about 40 s (Codex's tool timeout), and `illuminate_next` is how Codex carries on waiting;
-// - a request longer than Codex keeps of a tool result comes in parts (`illuminate_more`);
-// - the map isn't opened in the system browser: Codex is told to open the link in its built-in browser (the desktop
-//   app's), beside the chat, and the page's question box points to the chat instead.
+// - a paired chat gets a queued message when the page has work between turns;
+// - without queue support the person asks in chat through illuminate_ask;
+// - tool waits last about 40 seconds, and long requests come in parts.
+import { randomUUID } from 'node:crypto';
+import { findQueueCommand, queueRequest } from './codex-queue';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -84,6 +82,7 @@ export const CHANNEL_INSTRUCTIONS = [
   '- Once a map is ready or an answer is shown, call illuminate_listen and leave it running. It moves to the background, so the person keeps their terminal. When they ask something on the map it returns with a request: do it, submit it, then call illuminate_listen again. If it returns saying nothing was asked yet, call it again without telling the person. Only one is needed at a time.',
   '- If an illuminate channel message arrives instead, call illuminate_next to get the request.',
   'In Codex (no illuminate_listen there):',
+  '- For page questions, get the current chat UUID with printenv CODEX_THREAD_ID. Pass it as thread_id to illuminate_map or illuminate_open if available. A queued map message names a ticket: call illuminate_next with that ticket.',
   '- Pass `repo`, the absolute path of the project, to illuminate_map and illuminate_open. Give the person the map\'s link, and if you have a built-in browser, open it there so the map sits beside the chat.',
   '- While a map is open and the person asks about it in the chat (the map, a box or arrow, what they selected, a walkthrough step), call illuminate_ask with their question and the page\'s current URL if you know it. illuminate adds what they selected on the page.',
   '- A long request comes in parts: read every part with illuminate_more before you start. If a result says illuminate is still working, or the person says to carry on with illuminate, call illuminate_next.',
@@ -226,7 +225,12 @@ export function toolsFor(host: AgentHost): ToolDef[] {
   if (host.id !== 'codex') return TOOLS;
   // The folder Codex starts illuminate in isn't always the project's, so Codex is asked to name the repo.
   const withRepo = (t: ToolDef): ToolDef => {
-    const props = (t.inputSchema.properties ?? {}) as Record<string, unknown>;
+    const props = { ...(t.inputSchema.properties as Record<string, unknown>) };
+    if (t.name === 'illuminate_next') return { ...t, inputSchema: { ...t.inputSchema, properties: { ...props,
+      ticket: { type: 'string', description: 'The opaque ticket from a queued Illuminate message. Pass it exactly.' } } } };
+    if (t.name === 'illuminate_map' || t.name === 'illuminate_open') {
+      props.thread_id = { type: 'string', description: 'Pass the current chat UUID from printenv CODEX_THREAD_ID in your shell to enable questions on the map. Omit if unavailable.' };
+    }
     if (!props.repo) return t;
     return { ...t, inputSchema: { ...t.inputSchema, properties: { ...props, repo: { type: 'string', description: 'The absolute path of the repo you are working in. Pass it every time.' } } } };
   };
@@ -290,7 +294,15 @@ const PORT = 4317;
 export function createChannel(o: ChannelOptions) {
   const open = o.open ?? openBrowser;
   /** Who is on the other end, from the client info it sent when it connected (Claude Code until then). */
-  const host = (): AgentHost => hostOf(mcp.getClientVersion());
+  let queue: { command: string; thread: string } | null = null;
+  const instance = randomUUID();
+  let queueCommand: Promise<string | null> | undefined;
+  const host = (): AgentHost => {
+    const base = hostOf(mcp.getClientVersion());
+    if (!queue || base.id !== 'codex') return base;
+    return { ...base, page: { name: 'Codex', asks: 'page' }, nudgeMs: 30000,
+      notPickedUp: 'Waiting for Codex. If the chat is idle, say “carry on with illuminate” there.' };
+  };
   const codex = () => host().id === 'codex';
   const waitMs = () => o.waitMs ?? host().waitMs;
   const partChars = o.partChars ?? 28_000;
@@ -325,8 +337,17 @@ export function createChannel(o: ChannelOptions) {
   const bridge: Bridge = createBridge({
     host,
     announce: (r) => {
-      // Codex drops notifications it doesn't know; the map page tells the person what to say instead.
-      if (codex()) return;
+      // Give the initiating MCP call a chance to claim synchronous work first.
+      if (codex()) {
+        const target = queue;
+        if (target) setImmediate(() => {
+          if (!bridge.unclaimed(r.id)) return;
+          void queueRequest(target.command, target.thread, instance + '/' + r.id).catch(() => {
+            if (bridge.unclaimed(r.id)) bridge.fail(r.id, 'Could not queue the question. Ask again in the Codex chat.');
+          });
+        });
+        return;
+      }
       void mcp
         .notification({
           method: 'notifications/claude/channel',
@@ -386,8 +407,12 @@ export function createChannel(o: ChannelOptions) {
       ? `illuminate is on port ${s.port} this time, since ${PORT} was taken, so the browser may ask again whether to open it.`
       : '';
   /** In Codex, how to show the person a map. */
-  const showInCodex = (url: string) =>
-    `Give the person this link: ${url}\nIf you have a built-in browser, open the link there, so the map sits beside this chat; don't open it in another browser.`;
+  const showInCodex = (url: string) => [
+    `Give the person this link: ${url}`,
+    'Open it in the built-in browser if available.',
+    queue ? 'Questions and checked answers appear on the map. Mention Enter full view to hide the chat.'
+      : 'Open the map beside the chat.',
+  ].join('\n');
 
   async function onEvent(root: string, e: ServerEvent) {
     if (e.type === 'map') lastReport.set(e.mapId, {
@@ -407,11 +432,13 @@ export function createChannel(o: ChannelOptions) {
         `The map for "${e.question}" is ready${r ? `: ${r.confirmed} of ${r.claims} claims confirmed against the code` : ''}.`,
         r?.hidden.length ? `Screens left out because they didn't check out: ${r.hidden.join(', ')}.` : '',
         s ? (codex() ? showInCodex(s.pageUrl(e.mapId)) : `It's open in the browser: ${s.pageUrl(e.mapId)}`) : '',
-        codex()
+        codex() && !queue
           ? 'Tell the person in a sentence; the map does the explaining. They can take the walkthrough, or click a box or arrow on the map and ask about it here in the chat (then call illuminate_ask).'
           : 'Tell the person in a sentence; the map does the explaining. They can take the walkthrough, or select any box and ask about it there.',
         listen,
       ].filter(Boolean).join('\n');
+    } else if (queue) {
+      message = 'The checked answer is on the map. Acknowledge briefly.';
     } else if (codex()) {
       const a = lastAnswer.get(e.mapId);
       const offer = a?.offer?.status === 'pending' ? a.offer : null;
@@ -506,6 +533,15 @@ export function createChannel(o: ChannelOptions) {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
     if (req.params.name !== 'illuminate_listen') quiet = 0;
     try {
+      if (codex() && ['illuminate_map', 'illuminate_open'].includes(req.params.name)) {
+        const thread = extra._meta?.threadId ?? args.thread_id;
+        if (typeof thread === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(thread)) {
+          queueCommand ??= findQueueCommand();
+          const command = await queueCommand;
+          if (queue && queue.thread !== thread) return text('This Illuminate connection already belongs to another Codex chat.', true);
+          if (command && !servers.size) queue = { command, thread };
+        }
+      }
       switch (req.params.name) {
         case 'illuminate_map': {
           const question = String(args.question ?? '').trim();
@@ -588,6 +624,11 @@ export function createChannel(o: ChannelOptions) {
           }
         }
         case 'illuminate_next': {
+          if (typeof args.ticket === 'string') {
+            const [source, id, suffix] = args.ticket.split('/');
+            const request = source === instance && id && suffix === undefined ? bridge.next(id) : null;
+            return text(request ? deliver(request) : 'That map request has already been handled or expired.');
+          }
           const r = bridge.next();
           if (r) return text(deliver(r));
           // In Codex this is also how to keep waiting (calls there can't run long), while illuminate has work going.
@@ -655,7 +696,7 @@ export function createChannel(o: ChannelOptions) {
           if (!codex()) open(url);
           const maps = createStore(root).list().slice(0, codex() ? 200 : undefined);
           const opened = codex()
-            ? [showInCodex(url), portNote(server), 'When the person asks about the map here in the chat, call illuminate_ask.']
+            ? [showInCodex(url), portNote(server), queue ? 'Ask on the map.' : 'When the person asks about the map here in the chat, call illuminate_ask.']
             : [`Opened ${url}`, 'Call illuminate_listen so questions asked on the map reach you.'];
           return text([...opened.filter(Boolean), '', maps.length ? 'Saved maps:' : 'No maps saved in this repo yet.', ...maps.map((m) => `${m.id}  ${m.question}`)].join('\n'));
         }

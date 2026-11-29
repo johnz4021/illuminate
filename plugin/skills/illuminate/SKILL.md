@@ -37,15 +37,16 @@ illuminate", call `illuminate_listen`. Don't edit files while working on a reque
 sentence or two: the map does the explaining. `illuminate_open` opens saved maps.
 
 **In Codex with the illuminate MCP server** (you have `illuminate_map` and `illuminate_ask` tools, and no
-`illuminate_listen`): call `illuminate_map` with the user's question and `repo`, the absolute path of the project. Do
-the requests it hands you and `illuminate_submit` them, as above. A long request comes in parts: read them all with
-`illuminate_more` first. If a result says illuminate is still working, call `illuminate_next`. Give the user the map's
-link, and if you have a built-in browser (the ChatGPT desktop app does), open the link there so the map sits beside the
-chat. Then, whenever the user asks about the map in the chat (a box, an arrow, what they selected, a walkthrough step),
-call `illuminate_ask` with their question and the page's current URL if your browser context shows it. illuminate adds
-what they selected on the page; do the request it returns and submit it. illuminate checks your answer, lights it up on
-the map and hands it back: post that reply in the chat unchanged, code blocks and line numbers as they are. If they say "carry on with illuminate", call `illuminate_next`. Never wait for questions
-from the page: Codex can't be woken that way.
+`illuminate_listen`): read the current chat UUID using `printenv CODEX_THREAD_ID`. If available, pass it as
+`thread_id` to `illuminate_map` or `illuminate_open`, along with the absolute project path as `repo`.
+For a new map pass the user's question. Complete the work using `illuminate_submit`. Read long requests in
+parts with `illuminate_more`. Open the returned link in the built-in browser if available.
+When questions are enabled on the map, mention Enter full view. A queued page request carries a ticket.
+Call `illuminate_next` with that exact ticket and submit the result. The viewer displays the checked answer.
+If the viewer directs the person to chat instead, call `illuminate_ask` for their follow-up, including the
+current map URL when available. Follow the tool's instructions for displaying the checked reply.
+Use `illuminate_next` without a ticket when Illuminate asks you to continue waiting during a job or the
+person says “carry on with illuminate”. Finish the turn when the map or answer is ready.
 
 **In Claude Code, when the plugin is installed but you have no `illuminate_map` tool**: illuminate's server didn't
 start. It runs on Node (20.19 or later, started with `npx`), so check that before anything else:

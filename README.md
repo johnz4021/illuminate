@@ -222,19 +222,21 @@ in the built-in browser if it can; otherwise click the link. The first time, the
 `127.0.0.1:4317`. illuminate keeps that port when it's free, so you're asked once. If 4317 is taken, it uses the next
 port and says so.
 
-Ask about the map in the Codex chat, not on the page. Codex can't be woken from the page, so the page's question box
-points to the chat instead. Click a box or arrow first: the page tells illuminate what you selected (or which
-walkthrough step is on screen), and your question in the chat is about that. Codex hands the question to illuminate,
-does the work, illuminate checks the answer and lights up what it's about on the map, and Codex posts the checked
-answer in the chat, with the lines of code it points at. The page has no conversation column in Codex; it opens only for
-something to do there: approving a fix (that still happens on the page), or taking up the offer of a new map.
+With a queue-capable Codex CLI and the originating chat UUID, ask directly on the map. Select a box or arrow,
+type a question, and press Send. Illuminate queues a follow-up in the same loaded chat and displays the checked
+answer on the map. In the desktop built-in browser, choose **Enter full view** to give the map the workspace.
+Keep the originating chat loaded while exploring. If a question stays waiting, say “carry on with illuminate”
+in that chat. An active Codex turn can finish before the follow-up runs.
 
-In the Codex CLI or IDE extension there's no built-in browser: open the link in your own browser, and in the chat name
-the box you mean (or select it on the page first; that still works).
+The skill reads the current UUID from `CODEX_THREAD_ID`. Illuminate checks the CLI on PATH and, on macOS,
+the CLI bundled with ChatGPT. When pairing or queue support is unavailable, select an item on the map and
+ask in the Codex chat. In the CLI or IDE, open the map link in your browser.
 
-What's different from Claude Code:
-- Codex has no background tool calls, so nothing listens for questions asked on the page. If you start work from the
-  page (a new map, or "Just answer in words"), the page tells you to say "carry on with illuminate" in the chat.
+From a built checkout, test delivery with `node scripts/test-codex-queue.mjs /path/to/codex`. It runs a local
+Codex app-server in a temporary home with a scripted model, submits a question through the viewer's HTTP
+endpoint, and verifies that the queued turn reaches the model and the checked answer is saved.
+
+Differences from Claude Code:
 - Codex cuts off a tool call after a minute by default (`tool_timeout_sec`), so illuminate's calls return within about 40
   seconds and Codex picks up where it left off. Long requests come in parts.
 - illuminate's tools say they change nothing outside `.illuminate/` and reach nothing beyond this machine, so Codex
