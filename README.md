@@ -66,7 +66,7 @@ For Codex, see [Codex (preview)](#codex-preview).
   Code waits. Download it once yourself in a terminal (it starts, then exits straight away):
 
   ```
-  npx -y @johnz4021/illuminate@0.5.10 channel </dev/null
+  npx -y @johnz4021/illuminate@0.5.13 channel </dev/null
   ```
 
   Then, in Claude Code, run `/mcp`, choose **plugin:illuminate:illuminate** and **Reconnect** (or restart Claude Code).
