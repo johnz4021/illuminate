@@ -581,6 +581,7 @@ export function MapGraph(p: GraphProps) {
         // The size the layout gave it, so React Flow never hides it while waiting to measure it (see below).
         initialWidth: box.w,
         initialHeight: box.h,
+        measured: { width: box.w, height: box.h },
         data: { label: a.label, note: null, dim: !reached(a.id) },
         selectable: false,
         draggable: false,
@@ -617,6 +618,11 @@ export function MapGraph(p: GraphProps) {
         // were never measured again, and stayed hidden: a blank map. The layout already knows every box's size.
         initialWidth: box.w,
         initialHeight: box.h,
+        // Arrows need where each box's handles are, which React Flow measures from the page. A rebuilt node without
+        // `measured` loses those, and is measured again only if React Flow saw it measured in between: an answer
+        // rebuilds the boxes several times within milliseconds, so sometimes it didn't, and every arrow stayed gone.
+        // With `measured`, a rebuilt node keeps its handles.
+        measured: { width: box.w, height: box.h },
         data: {
           name: n.name,
           sub,
