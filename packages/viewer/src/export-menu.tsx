@@ -1,10 +1,12 @@
 // The Export button in the top bar: the map as a picture for documentation, an SVG or a PNG, light or dark, both with a
 // transparent background (export.ts draws it). Saved as a file the browser downloads; nothing leaves this machine.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportSvg, type ExportTheme } from './export';
 import type { CheckReport, CodeMap } from './types';
+import { versionsOf, type Version } from './views';
 
-type Props = { mapId: string; map: CodeMap; report: CheckReport | null; added: readonly string[] };
+/** `version`: the version on show on the page (Before / After, or a proposal's), offered first. */
+type Props = { mapId: string; map: CodeMap; report: CheckReport | null; added: readonly string[]; version: Version | null };
 
 /** Hand the browser a file to save. */
 function save(name: string, blob: Blob) {
@@ -40,8 +42,13 @@ async function pngOf(svg: string): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("The picture couldn't be saved."))), 'image/png'));
 }
 
-export function ExportMenu({ mapId, map, report, added }: Props) {
+export function ExportMenu({ mapId, map, report, added, version }: Props) {
   const [open, setOpen] = useState(false);
+  // On a map with versions, which one to export: the one on show, until another is picked here.
+  const versions = useMemo(() => versionsOf(map, report), [map, report]);
+  const onShow = versions.find((v) => version && v.version.when === version.when && v.version.plan === version.plan) ?? versions.find((v) => v.id === 'both') ?? versions[0];
+  const [pick, setPick] = useState<string | null>(null);
+  const chosen = versions.find((v) => v.id === pick) ?? onShow;
   const [notes, setNotes] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -65,8 +72,9 @@ export function ExportMenu({ mapId, map, report, added }: Props) {
     setProblem(null);
     try {
       const checkedOn = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-      const svg = await exportSvg(map, report, new Set(added), { theme, notes, checkedOn });
-      const name = `${mapId}${theme === 'dark' ? '-dark' : ''}.${format}`;
+      const svg = await exportSvg(map, report, new Set(added), { theme, notes, checkedOn, ...(chosen ? { version: chosen.version } : {}) });
+      const which = chosen && versions.length > 1 ? `-${chosen.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}` : '';
+      const name = `${mapId}${which}${theme === 'dark' ? '-dark' : ''}.${format}`;
       save(name, format === 'svg' ? new Blob([svg], { type: 'image/svg+xml' }) : await pngOf(svg));
       setOpen(false);
     } catch (e) {
@@ -78,12 +86,26 @@ export function ExportMenu({ mapId, map, report, added }: Props) {
 
   return (
     <div className="export" ref={box}>
-      <button className="pill-btn" aria-expanded={open} aria-haspopup="menu" title="Save this map as a picture for documentation" onClick={() => setOpen(!open)}>
+      <button className="pill-btn" aria-expanded={open} aria-haspopup="menu" title="Save this map as a picture for documentation" onClick={() => {
+        // Each time it opens, it starts from the version on show.
+        if (!open) setPick(null);
+        setOpen(!open);
+      }}>
         Export
       </button>
       {open && (
         <div className="export-menu" role="menu">
           <p className="export-note">A picture of the map, with a transparent background. Labels with no room are numbered and listed under it.</p>
+          {versions.length > 1 && chosen && (
+            <div className="export-row">
+              <span className="export-theme">Version</span>
+              <div className="seg" role="group" aria-label="Which version to export">
+                {versions.map((v) => (
+                  <button key={v.id} className={v.id === chosen.id ? 'seg-btn on' : 'seg-btn'} aria-pressed={v.id === chosen.id} title={v.title} onClick={() => setPick(v.id)}>{v.label}</button>
+                ))}
+              </div>
+            </div>
+          )}
           {(['light', 'dark'] as const).map((theme) => (
             <div className="export-row" key={theme}>
               <span className="export-theme">{theme === 'light' ? 'For light pages' : 'For dark pages'}</span>

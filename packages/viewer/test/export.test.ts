@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseMap } from '@illuminate/core';
 import { exportSvg, wrapWords } from '../src/export';
+import { versionsOf } from '../src/views';
 import type { CheckReport, CodeMap } from '../src/types';
 
 const care = (() => {
@@ -101,5 +102,66 @@ describe('exporting a journey', () => {
     expect(svg).toContain('>Main path</text>');
     for (const w of ways) expect(svg).toContain(`>${w.replace(/&/g, '&amp;')}</text>`);
     expect(svg).toContain('#2f6bd3');
+  });
+});
+
+describe('exporting a version of the map', () => {
+  // A map of a change: one box new since the commit, one changed, one arrow removed.
+  const [added, changed] = [care.nodes[1]!, care.nodes[2]!];
+  const removedEdge = care.edges[0]!;
+  const changeReport = (): CheckReport => {
+    const r = ok(care) as unknown as { since: unknown; nodes: Record<string, { change?: unknown }>; edges: Record<string, { change?: unknown }> };
+    r.since = { ref: 'HEAD~1', commit: 'abcdef1234567', date: null, subject: null };
+    r.nodes[added.id]!.change = { kind: 'added' };
+    r.nodes[changed.id]!.change = { kind: 'changed' };
+    r.edges[removedEdge.id]!.change = { kind: 'removed' };
+    return r as unknown as CheckReport;
+  };
+  const boxGroup = (svg: string, id: string) => {
+    const at = svg.indexOf(`data-box="${id}"`);
+    return svg.slice(svg.lastIndexOf('<g', at), svg.indexOf('</g>', at));
+  };
+
+  it('offers Before, After and Both on a map of a change, a proposal\'s versions on a map with one, and none otherwise', () => {
+    expect(versionsOf(care, changeReport()).map((v) => v.label)).toEqual(['Before', 'After', 'Both']);
+    expect(versionsOf(care, ok(care))).toEqual([]);
+  });
+
+  it('draws the before with what was added since as a faint outline, and says which version it is', async () => {
+    const svg = await exportSvg(care, changeReport(), new Set(), { theme: 'light', version: { when: 'before', plan: 'both' } });
+    expect(boxGroup(svg, added.id)).toContain('opacity="0.55"');
+    expect(boxGroup(svg, added.id)).toContain('Not there yet');
+    expect(boxGroup(svg, changed.id)).toContain('Changes later');
+    expect(svg).toContain('Before: The code as it was at abcdef1');
+    expect(svg).toContain("faint outlines aren't in this version");
+    // A missing connection is about the code now: not in the before.
+    expect(svg).not.toContain(`data-link="a:${care.absences[0]!.id}"`);
+  });
+
+  it('draws both with each change in its colour and named', async () => {
+    const svg = await exportSvg(care, changeReport(), new Set(), { theme: 'light', version: { when: 'both', plan: 'both' } });
+    expect(boxGroup(svg, added.id)).toContain('>Added</text>');
+    expect(boxGroup(svg, added.id)).toContain('#2d7a55');
+    expect(boxGroup(svg, changed.id)).toContain('>Changed</text>');
+    expect(svg).toContain('since abcdef1');
+    expect(svg).toContain('Both: What changed since abcdef1');
+  });
+
+  it('draws a proposal as a shadow as the code is now, solid and new with the change, dashed on top in both', async () => {
+    const r = parseMap({ ...care, nodes: [...care.nodes, { id: 'idea', area: care.nodes[0]!.area, name: 'Welcome rule', proposed: { kind: 'add' }, symbol: 'src/rules.ts#welcome' }], edges: [...care.edges, { id: 'to-idea', from: care.nodes[0]!.id, to: 'idea', kind: 'then', label: 'would start', proposed: { kind: 'add' } }] });
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    const report = ok(r.map) as unknown as { nodes: Record<string, { proposal?: unknown }>; edges: Record<string, { proposal?: unknown }> };
+    report.nodes.idea!.proposal = { kind: 'add', state: 'pending' };
+    report.edges['to-idea']!.proposal = { kind: 'add', state: 'pending' };
+    const rep = report as unknown as CheckReport;
+    expect(versionsOf(r.map, rep).map((v) => v.label)).toEqual(['Now', 'With the change', 'Both']);
+    const now = await exportSvg(r.map, rep, new Set(), { theme: 'light', version: { when: 'both', plan: 'now' } });
+    expect(boxGroup(now, 'idea')).toContain('Not built yet');
+    const withIt = await exportSvg(r.map, rep, new Set(), { theme: 'light', version: { when: 'both', plan: 'proposed' } });
+    expect(boxGroup(withIt, 'idea')).toContain('>New</text>');
+    expect(boxGroup(withIt, 'idea')).not.toContain('stroke-dasharray');
+    const both = await exportSvg(r.map, rep, new Set(), { theme: 'light', version: { when: 'both', plan: 'both' } });
+    expect(boxGroup(both, 'idea')).toContain('>Proposed</text>');
+    expect(boxGroup(both, 'idea')).toContain('stroke-dasharray="5 4"');
   });
 });

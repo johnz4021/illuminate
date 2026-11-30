@@ -9,6 +9,7 @@ import { Dock } from './dock';
 import { ConversationButton } from './history';
 import { SelectionBubble } from './bubble';
 import { ExportMenu } from './export-menu';
+import type { Version } from './views';
 import { MapGraph } from './graph';
 import { Home } from './home';
 import { navigate, usePath } from './nav';
@@ -219,6 +220,8 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
   const onSelect = useCallback((kind: keyof Sel, id: string, additive: boolean) => dispatch({ type: 'select', kind, id, additive }), []);
   const onClear = useCallback(() => dispatch({ type: 'clearSelection' }), []);
   const drawn = visibleMap(s);
+  // The version of the map on show (Before / After, a proposal's), for the Export menu to offer first.
+  const [version, setVersion] = useState<Version | null>(null);
   const added = addedIds(s);
   const view = currentView(s);
   const touring = !!s.map && s.tour !== null;
@@ -264,7 +267,7 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
           <MapSwitcher mapId={mapId} question={s.map?.question ?? s.job?.question ?? ''} making={s.job?.kind === 'make'} />
         </div>
         <MapStatus report={s.report} />
-        {drawn && <ExportMenu mapId={mapId} map={drawn} report={s.report} added={added} />}
+        {drawn && <ExportMenu mapId={mapId} map={drawn} report={s.report} added={added} version={version} />}
         <a className="pill-btn" href={pageUrl()} title="Ask a new question and make a map for it">New map</a>
         <StopButton busy={!!s.job} agentName={s.agent.name} onStopped={onStopped} onError={(message) => dispatch({ type: 'error', message })} />
         <span className={s.connected ? 'live on' : 'live'} title={s.connected ? 'Connected to illuminate' : 'Reconnecting to illuminate…'} />
@@ -273,7 +276,7 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
         <div className="canvas">
           {s.map && drawn ? (
             <>
-              <MapGraph map={drawn} report={s.report} selection={s.selection} view={view} fresh={s.fresh} added={added} ghost={pendingFix ?? null} touring={touring} onSelect={onSelect} onClear={onClear} />
+              <MapGraph map={drawn} report={s.report} selection={s.selection} view={view} fresh={s.fresh} added={added} ghost={pendingFix ?? null} touring={touring} onSelect={onSelect} onClear={onClear} onVersion={setVersion} />
               {!panel && <ConversationButton state={onPage} dispatch={dispatch} />}
               {selSize(s.selection) > 0 && (
                 <SelectionBubble mapId={mapId} map={drawn} report={s.report} selection={s.selection} onClose={onClear} />

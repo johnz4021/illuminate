@@ -7,6 +7,7 @@ import { labelWidth, layoutMap, loopsBack, type Layout } from './layout';
 import { boxAt, linkGeometry, type Link } from './paths';
 import { samplePath } from './score';
 import type { CheckReport, CodeMap } from './types';
+import { captionOf, marksIn, type Change, type Ghost, type Proposed, type Version } from './views';
 
 export type ExportTheme = 'light' | 'dark';
 export type ExportOptions = {
@@ -15,18 +16,24 @@ export type ExportOptions = {
   notes?: boolean;
   /** When it was checked, as shown in the footer (e.g. "Nov 29, 2026"). */
   checkedOn?: string;
+  /** Which version to draw, on a map of a change or with a proposal (views.ts); the page's version by default. */
+  version?: Version;
 };
 
 const THEMES = {
-  light: { ink: '#1e2421', muted: '#69716c', line: '#8b938d', area: 'rgba(30,36,33,0.035)', areaLine: '#dcdfd8', box: '#ffffff', chip: '#f3f4f1', chipLine: '#dcdfd8', ok: '#2d7a55', dead: '#cf4a33', ai: '#6b4bb0', label: 'rgba(251,251,249,0.94)', action: '#eef5f4' },
-  dark: { ink: '#eef1ee', muted: '#9da7a2', line: '#7d8782', area: 'rgba(238,241,238,0.04)', areaLine: '#3b4344', box: '#23292a', chip: '#2d3435', chipLine: '#3b4344', ok: '#5fbf8f', dead: '#ef7a63', ai: '#a98be0', label: 'rgba(35,41,42,0.94)', action: '#26393a' },
+  light: { ink: '#1e2421', muted: '#69716c', line: '#8b938d', area: 'rgba(30,36,33,0.035)', areaLine: '#dcdfd8', box: '#ffffff', chip: '#f3f4f1', chipLine: '#dcdfd8', ok: '#2d7a55', dead: '#cf4a33', ai: '#6b4bb0', changed: '#a8620c', label: 'rgba(251,251,249,0.94)', action: '#eef5f4' },
+  dark: { ink: '#eef1ee', muted: '#9da7a2', line: '#7d8782', area: 'rgba(238,241,238,0.04)', areaLine: '#3b4344', box: '#23292a', chip: '#2d3435', chipLine: '#3b4344', ok: '#5fbf8f', dead: '#ef7a63', ai: '#a98be0', changed: '#e3a24f', label: 'rgba(35,41,42,0.94)', action: '#26393a' },
 } as const;
 /** The ways through a map names, in the colours the page gives them (journey.css), in the order they are given out. */
 const BRANCH = { light: ['#2f6bd3', '#c23b7c', '#12838c', '#5d6b80', '#8a5a3b'], dark: ['#7ea8f5', '#ef8bbb', '#5ec4cc', '#a3afc0', '#cf9e7c'] } as const;
 const FONT = `'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif`;
 const MONO = `ui-monospace, 'SF Mono', Menlo, Consolas, monospace`;
 const KIND: Record<string, string> = { entry: 'Where it starts', store: 'Saved data', external: 'Outside the app', job: 'Background job', screen: 'Screen', action: 'Action', choice: 'Choice' };
-const PROPOSED: Record<string, string> = { add: 'Proposed', change: 'Would change', remove: 'Would go' };
+// What the page calls things (graph.tsx), so a picture says the same.
+const PROPOSAL: Record<Proposed['kind'], Record<Proposed['state'], string>> = { add: { pending: 'Proposed', done: 'Now in the code' }, change: { pending: 'Would change', done: 'Changed' }, remove: { pending: 'Would be removed', done: 'Removed' } };
+const QUIET: Record<Proposed['kind'], string> = { add: 'New', change: 'Changed', remove: 'Removed' };
+const CHANGE: Record<Change, { label: string; mark: string }> = { added: { label: 'Added', mark: '+' }, changed: { label: 'Changed', mark: '~' }, removed: { label: 'Removed', mark: '−' } };
+const GHOST: Record<Ghost, string> = { later: 'Not there yet', gone: 'Gone', unbuilt: 'Not built yet', other: 'Other option', dropped: 'Would go' };
 const LABEL_H = 24;
 const PAD = 24;
 const LINE = 20;
@@ -78,6 +85,14 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
   const back = flat || layout.lanes ? new Set<string>() : loopsBack(map);
   const journey = map.view === 'journey';
 
+  // The version drawn (views.ts): what isn't in it is a faint outline, proposals and changes look as on the page.
+  const version: Version = o.version ?? { when: 'both', plan: 'both' };
+  const marks = marksIn(map, report, version);
+  /** A proposal's look; without a check report, what the map proposes, still to be built. */
+  const proposalAt = (id: string, proposed?: { kind: Proposed['kind'] }): Proposed | null => (report ? marks.proposal(id) : proposed ? { kind: proposed.kind, state: 'pending' } : null);
+  const changeColour = (c: Change | null) => (c === 'added' ? t.ok : c === 'removed' ? t.dead : c === 'changed' ? t.changed : null);
+  const seen = { ghost: false, change: new Set<Change>() };
+
   // Ways through: each named one in its colour, as on the page (a box by its own name, an arrow by its own or its ends').
   const ways = layout.branches ?? [];
   const colourOf = (name: string | undefined) => (name && ways.includes(name) ? BRANCH[o.theme][ways.indexOf(name) % BRANCH[o.theme].length]! : null);
@@ -124,8 +139,9 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
   const diagramH = Math.max(...ys) - minY + PAD;
 
   const body: string[] = [];
-  const marker = (id: string, fill: string) => `<marker id="arrow-${o.theme}-${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="${fill}"/></marker>`;
-  body.push(`<defs>${(['line', 'ink', 'dead', 'ai'] as const).map((c) => marker(c, t[c])).join('')}${BRANCH[o.theme].map((c, i) => marker(`way${i}`, c)).join('')}</defs>`);
+  // The arrowheads go here once every arrow is drawn and their colours are known.
+  const defsAt = body.length;
+  body.push('');
   if (!flat) {
     for (const [id, a] of Object.entries(layout.areas)) {
       const label = map.areas.find((x) => x.id === id)?.label ?? '';
@@ -133,29 +149,57 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
       body.push(`<text x="${r1(a.x + 16)}" y="${r1(a.y + 26)}" font-size="12.5" font-weight="600" fill="${t.muted}">${esc(label)}</text>`);
     }
   }
-  // Arrows under the boxes, as on the page.
-  for (const l of links) {
+  // Arrowheads, one per colour used.
+  const markers = new Map<string, string>();
+  const markerFor = (colour: string) => {
+    if (!markers.has(colour)) markers.set(colour, `arrow-${o.theme}-${markers.size}`);
+    return markers.get(colour)!;
+  };
+  // Arrows under the boxes, as on the page. A missing connection is about the code now, so it isn't in the before.
+  const drawnLinks = links.filter((l) => !(l.absence && marks.when === 'before'));
+  const linkLook = new Map<string, { colour: string; faint: boolean; mark: string }>();
+  for (const l of drawnLinks) {
     const g = geometry.get(l.id);
     if (!g) continue;
-    const loop = l.id.startsWith('e:') && back.has(l.id.slice(2));
-    const colour = l.absence ? 'dead' : l.proposed ? 'ai' : loop ? 'ink' : 'line';
-    const way = l.absence ? null : linkWay(l);
-    const stroke = way ?? t[colour];
-    const end = way ? `way${BRANCH[o.theme].indexOf(way as never)}` : colour;
-    const dash = l.absence ? ' stroke-dasharray="6 5"' : loop ? ' stroke-dasharray="0.1 6" stroke-linecap="round"' : !l.ok || l.proposed ? ' stroke-dasharray="5 4"' : '';
-    body.push(`<path data-link="${esc(l.id)}" d="${g.d}" fill="none" stroke="${stroke}" stroke-width="${loop ? 2.2 : way ? 1.8 : 1.5}"${dash} marker-end="url(#arrow-${o.theme}-${end})"/>`);
+    const eid = l.id.startsWith('e:') ? l.id.slice(2) : null;
+    const edge = eid ? map.edges.find((x) => x.id === eid) : undefined;
+    const ghost = (eid ? marks.ghost(eid) : null) ?? marks.ghost(l.from) ?? marks.ghost(l.to);
+    const prop = eid && !ghost ? proposalAt(eid, edge?.proposed) : null;
+    const change = eid && !ghost ? marks.drawnAs(marks.changeOf(eid)) : null;
+    const pending = !!prop && prop.state === 'pending' && !prop.quiet;
+    if (ghost) seen.ghost = true;
+    if (change) seen.change.add(change);
+    const loop = !!eid && back.has(eid);
+    const way = l.absence || ghost ? null : linkWay(l);
+    const colour = ghost ? t.line : l.absence ? t.dead : pending ? way ?? t.ai : changeColour(change) ?? way ?? (loop ? t.ink : t.line);
+    const dash = ghost ? ' stroke-dasharray="4 4"' : l.absence ? ' stroke-dasharray="6 5"' : loop ? ' stroke-dasharray="0.1 6" stroke-linecap="round"' : !l.ok || pending || change === 'removed' ? ' stroke-dasharray="5 4"' : '';
+    const mark = (prop?.kind === 'add' && pending) ? '+ ' : change ? `${CHANGE[change].mark} ` : '';
+    linkLook.set(l.id, { colour, faint: !!ghost, mark });
+    body.push(`<path data-link="${esc(l.id)}" d="${g.d}" fill="none" stroke="${colour}" stroke-width="${loop ? 2.2 : way || change ? 1.8 : 1.5}"${dash}${ghost ? ' opacity="0.45"' : ''} marker-end="url(#${markerFor(colour)})"/>`);
   }
   for (const { n, x, y, w, h } of boxes) {
     const ok = report?.nodes[n.id]?.status !== 'unconfirmed';
-    const way = nodeWay(n.id);
+    const ghost = marks.ghost(n.id);
+    const prop = ghost ? null : proposalAt(n.id, n.proposed);
+    const change = ghost ? null : marks.drawnAs(marks.changeOf(n.id));
+    const pending = !!prop && prop.state === 'pending' && !prop.quiet;
+    if (ghost) seen.ghost = true;
+    if (change) seen.change.add(change);
+    const way = ghost ? null : nodeWay(n.id);
+    const stroke = ghost ? t.line : changeColour(change) ?? way ?? (pending ? t.ai : t.ink);
+    const badge = ghost ? GHOST[ghost] : prop ? (prop.quiet && prop.state === 'pending' ? QUIET[prop.kind] : PROPOSAL[prop.kind][prop.state]) : change ? (change === 'changed' && marks.when === 'before' ? 'Changes later' : CHANGE[change].label) : null;
+    const badgeColour = ghost ? t.muted : prop ? way ?? t.ai : changeColour(change) ?? t.muted;
+    const nameColour = ghost ? t.muted : t.ink;
+    const strike = change === 'removed' ? ' text-decoration="line-through"' : '';
+    const boxDash = ghost ? ' stroke-dasharray="4 4"' : pending || !ok ? ' stroke-dasharray="5 4"' : n.kind === 'external' ? ' stroke-dasharray="2 3"' : '';
+    body.push(ghost ? '<g opacity="0.55">' : '<g>');
     if (journey) {
       // A journey shows only the person's steps: a screen is a card, an action a pill, a choice a diamond. No code.
-      const stroke = way ?? (n.proposed ? t.ai : t.ink);
-      const dash = n.proposed || !ok ? ' stroke-dasharray="5 4"' : n.kind === 'external' ? ' stroke-dasharray="2 3"' : '';
-      const fill = n.kind === 'action' ? t.action : t.box;
+      const dash = boxDash;
+      const fill = ghost ? 'none' : n.kind === 'action' ? t.action : t.box;
       const tint = way ? `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" rx="${n.kind === 'action' ? r1(h / 2) : 12}" fill="${way}" fill-opacity="0.07"/>` : '';
       if (n.kind === 'choice') {
-        body.push(`<polygon data-box="${esc(n.id)}" points="${r1(x + w / 2)},${r1(y)} ${r1(x + w)},${r1(y + h / 2)} ${r1(x + w / 2)},${r1(y + h)} ${r1(x)},${r1(y + h / 2)}" fill="${t.box}" stroke="${stroke}" stroke-width="1.6"${dash}/>`);
+        body.push(`<polygon data-box="${esc(n.id)}" points="${r1(x + w / 2)},${r1(y)} ${r1(x + w)},${r1(y + h / 2)} ${r1(x + w / 2)},${r1(y + h)} ${r1(x)},${r1(y + h / 2)}" fill="${ghost ? 'none' : t.box}" stroke="${stroke}" stroke-width="1.6"${dash}/>`);
         if (way) body.push(`<polygon points="${r1(x + w / 2)},${r1(y)} ${r1(x + w)},${r1(y + h / 2)} ${r1(x + w / 2)},${r1(y + h)} ${r1(x)},${r1(y + h / 2)}" fill="${way}" fill-opacity="0.09"/>`);
       } else {
         body.push(`<rect data-box="${esc(n.id)}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" rx="${n.kind === 'action' ? r1(h / 2) : 12}" fill="${fill}" stroke="${stroke}" stroke-width="${way ? 2 : 1.4}"${dash}/>`);
@@ -164,51 +208,54 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
       // The name in the middle, wrapped to the box (a diamond's middle is narrower).
       const room = n.kind === 'choice' ? w * 0.6 : w - 24;
       const lines = wrapWords(n.name, Math.max(8, Math.floor(room / 7.6)), n.kind === 'choice' ? 3 : Math.max(1, Math.floor((h - 12) / 17)));
-      const tags = [n.proposed ? PROPOSED[n.proposed.kind] : null, ok ? null : '?'].filter(Boolean).join(' · ');
+      const tags = [badge, ok || ghost ? null : '?'].filter(Boolean).join(' · ');
       const note = n.kind === 'external' ? 'Outside the app' : '';
       const rows = lines.length + (tags ? 1 : 0) + (note ? 1 : 0);
       let ty = y + h / 2 - ((rows - 1) * 17) / 2 + 5;
       if (tags) {
-        body.push(`<text x="${r1(x + w / 2)}" y="${r1(ty)}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${n.proposed ? way ?? t.ai : t.dead}">${esc(tags)}</text>`);
+        body.push(`<text x="${r1(x + w / 2)}" y="${r1(ty)}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${badge ? badgeColour : t.dead}">${esc(tags)}</text>`);
         ty += 17;
       }
       for (const line of lines) {
-        body.push(`<text x="${r1(x + w / 2)}" y="${r1(ty)}" text-anchor="middle" font-size="${n.kind === 'choice' ? 13 : 14}" font-weight="600" fill="${t.ink}">${esc(line)}</text>`);
+        body.push(`<text x="${r1(x + w / 2)}" y="${r1(ty)}" text-anchor="middle" font-size="${n.kind === 'choice' ? 13 : 14}" font-weight="600" fill="${nameColour}"${strike}>${esc(line)}</text>`);
         ty += 17;
       }
       if (note) body.push(`<text x="${r1(x + w / 2)}" y="${r1(ty)}" text-anchor="middle" font-size="10.5" fill="${t.muted}">${note}</text>`);
       const stage = stageAt.get(n.id);
       if (stage) body.push(`<text x="${r1(x + 2)}" y="${r1(y - 10)}" font-size="11.5" font-weight="600" letter-spacing="0.5" fill="${t.muted}">${esc(stage.toUpperCase())}</text>`);
+      body.push('</g>');
       continue;
     }
-    const dash = n.proposed ? ' stroke-dasharray="5 4"' : !ok ? ' stroke-dasharray="5 4"' : n.kind === 'external' ? ' stroke-dasharray="2 3"' : '';
-    body.push(`<rect data-box="${esc(n.id)}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" rx="12" fill="${t.box}" stroke="${way ?? (n.proposed ? t.ai : t.ink)}" stroke-width="${way ? 1.8 : 1.4}"${dash}/>`);
+    body.push(`<rect data-box="${esc(n.id)}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" rx="12" fill="${ghost ? 'none' : t.box}" stroke="${stroke}" stroke-width="${way || change ? 1.8 : 1.4}"${boxDash}/>`);
     // A way through shows as a band of its colour along the top, as on the page.
     if (way) body.push(`<path d="M ${r1(x + 1)} ${r1(y + 12)} Q ${r1(x + 1)} ${r1(y + 1)} ${r1(x + 12)} ${r1(y + 1)} L ${r1(x + w - 12)} ${r1(y + 1)} Q ${r1(x + w - 1)} ${r1(y + 1)} ${r1(x + w - 1)} ${r1(y + 12)} L ${r1(x + w - 1)} ${r1(y + 5)} L ${r1(x + 1)} ${r1(y + 5)} Z" fill="${way}" fill-opacity="0.7"/>`);
-    const head = n.proposed ? PROPOSED[n.proposed.kind] : KIND[n.kind];
+    const head = badge ?? KIND[n.kind];
     let ty = y + 22;
     if (head) {
-      body.push(`<text x="${r1(x + 14)}" y="${r1(ty)}" font-size="10.5" fill="${n.proposed ? way ?? t.ai : t.muted}">${esc(head)}</text>`);
+      body.push(`<text x="${r1(x + 14)}" y="${r1(ty)}" font-size="10.5"${badge ? ' font-weight="600"' : ''} fill="${badge ? badgeColour : t.muted}">${esc(head)}</text>`);
       ty += 18;
     }
     for (const line of wrapWords(n.name, Math.floor((w - 28) / 8.4), h > 80 ? 2 : 1)) {
-      body.push(`<text x="${r1(x + 14)}" y="${r1(ty)}" font-size="14.5" font-weight="600" fill="${t.ink}">${esc(line)}</text>`);
+      body.push(`<text x="${r1(x + 14)}" y="${r1(ty)}" font-size="14.5" font-weight="600" fill="${nameColour}"${strike}>${esc(line)}</text>`);
       ty += 18;
     }
     if (h >= 80) {
       const at = n.evidence[0];
       const sub = n.symbol ? n.symbol.slice(n.symbol.indexOf('#') + 1) : at ? `${at.file.split('/').pop()}:${at.line}` : 'not in the code yet';
-      const mark = n.proposed?.kind === 'add' ? '+' : ok ? '✓' : '?';
+      const mark = (prop?.kind === 'add' && pending) || ghost === 'unbuilt' || ghost === 'other' ? '+' : change && ok ? CHANGE[change].mark : ok ? '✓' : '?';
       const text = sub.length > 30 ? `${sub.slice(0, 29)}…` : sub;
       const chipW = Math.min(w - 28, (text.length + 2) * 6.6 + 16);
       const cy = y + h - 30;
       body.push(`<rect x="${r1(x + 14)}" y="${r1(cy)}" width="${r1(chipW)}" height="20" rx="10" fill="${t.chip}" stroke="${t.chipLine}"/>`);
-      body.push(`<text x="${r1(x + 22)}" y="${r1(cy + 14)}" font-size="10.5" font-family="${MONO}" fill="${t.muted}"><tspan fill="${mark === '?' ? t.dead : mark === '+' ? t.ai : t.ok}">${mark}</tspan> ${esc(text)}</text>`);
+      body.push(`<text x="${r1(x + 22)}" y="${r1(cy + 14)}" font-size="10.5" font-family="${MONO}" fill="${t.muted}"><tspan fill="${mark === '?' ? t.dead : mark === '+' && !change ? t.ai : changeColour(change) ?? t.ok}">${mark}</tspan> ${esc(text)}</text>`);
     }
+    body.push('</g>');
   }
   // Labels on top: the words where they fit, a number where they don't.
   for (const l of inputs) {
     const link = links.find((k) => k.id === l.id)!;
+    const look = linkLook.get(l.id);
+    if (!look) continue;
     const at = placed[l.id];
     if (at === 'dot' || (at && 'dot' in at)) {
       const p = at === 'dot' ? l.at : at;
@@ -219,13 +266,16 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
       continue;
     }
     const p = at ?? l.at;
-    const words = `${link.label}${link.ok ? '' : ' ?'}`;
+    const words = `${look.mark}${link.label}${link.ok ? '' : ' ?'}`;
     body.push(`<rect x="${r1(p.x - l.w / 2)}" y="${r1(p.y - LABEL_H / 2 + 1)}" width="${r1(l.w)}" height="${LABEL_H - 2}" rx="6" fill="${t.label}"/>`);
-    body.push(`<text x="${r1(p.x)}" y="${r1(p.y + 4)}" text-anchor="middle" font-size="12" fill="${link.absence ? t.dead : linkWay(link) ?? t.muted}">${esc(words)}</text>`);
+    body.push(`<text x="${r1(p.x)}" y="${r1(p.y + 4)}" text-anchor="middle" font-size="12" fill="${link.absence ? t.dead : look.faint ? t.muted : look.colour !== t.line && look.colour !== t.ink ? look.colour : t.muted}"${look.faint ? ' opacity="0.6"' : ''}>${esc(words)}</text>`);
   }
 
   // Under the diagram: the numbered labels, what the dotted and dashed lines mean, each box's explanation if asked.
-  const list: { mark?: number; text: string; tone: 'ink' | 'muted' | 'dead'; ways?: boolean }[] = [];
+  const list: { mark?: number; text: string; tone: 'ink' | 'muted' | 'dead'; ways?: boolean; bold?: boolean }[] = [];
+  // Which version this is, when the map has more than one: a picture pasted elsewhere can't say otherwise.
+  const caption = o.version ? captionOf(map, report, o.version) : null;
+  if (caption) list.push({ text: caption, tone: 'ink', bold: true });
   if (ways.length) list.push({ text: '', tone: 'ink', ways: true });
   numbered.forEach((id, i) => {
     const l = links.find((k) => k.id === id)!;
@@ -235,6 +285,8 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
   if (links.some((l) => l.id.startsWith('e:') && back.has(l.id.slice(2)))) keys.push('dotted arrows go back to an earlier step (a loop)');
   if (links.some((l) => l.absence)) keys.push('red dashed arrows are missing connections');
   if (links.some((l) => !l.ok) || map.nodes.some((n) => report?.nodes[n.id]?.status === 'unconfirmed')) keys.push('? marks what the checker couldn\'t find in the code');
+  if (seen.ghost) keys.push('faint outlines aren\'t in this version');
+  if (seen.change.size) keys.push([...seen.change].map((c) => `${c === 'added' ? 'green' : c === 'changed' ? 'amber' : 'red'}: ${c}`).join(', ') + (report?.since?.commit ? ` since ${report.since.commit.slice(0, 7)}` : ''));
   if (map.nodes.some((n) => n.proposed) || links.some((l) => l.proposed)) keys.push(ways.length ? 'dashed parts are proposed, not built (in their way\'s colour)' : 'purple dashed parts are proposed, not built');
   if (keys.length) list.push({ text: `Key: ${keys.join(' · ')}`, tone: 'muted' });
   if (o.notes) {
@@ -261,11 +313,12 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
     if (row.mark) {
       body.push(`<circle cx="${r1(minX + PAD + 9)}" cy="${r1(y - 4)}" r="9" fill="${t.box}" stroke="${t[row.tone]}" stroke-width="1.1"/><text x="${r1(minX + PAD + 9)}" y="${r1(y)}" text-anchor="middle" font-size="11" font-weight="700" fill="${t[row.tone]}">${row.mark}</text>`);
       body.push(`<text x="${r1(minX + PAD + 26)}" y="${r1(y)}" font-size="12.5" fill="${t[row.tone]}">${esc(row.text)}</text>`);
-    } else body.push(`<text x="${r1(minX + PAD)}" y="${r1(y)}" font-size="12.5" fill="${t[row.tone]}">${esc(row.text)}</text>`);
+    } else body.push(`<text x="${r1(minX + PAD)}" y="${r1(y)}" font-size="12.5"${row.bold ? ' font-weight="600"' : ''} fill="${t[row.tone]}">${esc(row.text)}</text>`);
   });
   const footY = listTop + 14 + list.length * LINE + (list.length ? 12 : 0);
   body.push(`<text x="${r1(minX + PAD)}" y="${r1(footY)}" font-size="11" fill="${t.muted}">${esc(proven(report, o.checkedOn))}</text>`);
   const height = footY - minY + 14;
+  body[defsAt] = `<defs>${[...markers].map(([colour, id]) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="${colour}"/></marker>`).join('')}</defs>`;
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r1(minX)} ${r1(minY)} ${r1(width)} ${r1(height)}" width="${Math.ceil(width)}" height="${Math.ceil(height)}" font-family="${FONT}">`,

@@ -24,7 +24,8 @@ import { cornered, linkPath, linkShapes, type Link } from './paths';
 import { JOURNEY_ROW_GAP, layoutKey, layoutMap, loopCycle, loopsBack, NODE_H, NODE_W, rowOf, sides, type ExtraEdge, type Layout, type Route } from './layout';
 import type { Sel, View } from './state';
 import { ScreenThumb } from './screen';
-import { planGhost, planLabel, planMarks, planViews, type Plan } from './plan';
+import { planGhost, planLabel, type Plan } from './plan';
+import { compares, marksIn, plansOf, type Change, type Ghost, type Proposed, type Version, type When } from './views';
 import type { CheckReport, CodeMap, FixProposal, ScreenShow } from './types';
 
 const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
@@ -59,8 +60,6 @@ type StepData = {
   /** Pointing at the box lights what it's connected to (see `pointAt`). */
   onHover?: (on: boolean) => void;
 };
-/** `quiet`: shown as part of the code with the change made (`plan.ts`), so drawn solid, with a plain badge. */
-type Proposed = { kind: 'add' | 'change' | 'remove'; state: 'pending' | 'done'; quiet?: boolean };
 /** What a proposal is called on the map, by kind, while it is pending and once the code shows it done. */
 const PROPOSAL: Record<Proposed['kind'], { pending: string; done: string; mark: string; title: string }> = {
   add: { pending: 'Proposed', done: 'Now in the code', mark: '+', title: 'Proposed: not in the code yet' },
@@ -70,7 +69,6 @@ const PROPOSAL: Record<Proposed['kind'], { pending: string; done: string; mark: 
 const proposalClass = (p: Proposed | null | undefined) => p && `proposal proposal-${p.kind} proposal-${p.state}${p.quiet && p.state === 'pending' ? ' proposal-quiet' : ''}`;
 /** A proposal's badge in the version with the change made: what it is there, not what is proposed. */
 const QUIET: Record<Proposed['kind'], string> = { add: 'New', change: 'Changed', remove: 'Removed' };
-type Change = 'added' | 'changed' | 'removed';
 /** What a difference from the commit a map is compared with is called on the map. */
 const CHANGE: Record<Change, { label: string; mark: string; title: string }> = {
   added: { label: 'Added', mark: '+', title: 'New since the commit this map is compared with' },
@@ -78,8 +76,6 @@ const CHANGE: Record<Change, { label: string; mark: string; title: string }> = {
   removed: { label: 'Removed', mark: '−', title: 'Was in the code at the commit this map is compared with, and is gone now' },
 };
 const changeClass = (c: Change | null | undefined) => c && `change change-${c}`;
-/** Not in the version being shown: added after it (`later`), or removed before it (`gone`). */
-type Ghost = 'later' | 'gone' | 'unbuilt' | 'other' | 'dropped';
 const GHOST: Record<Ghost, { label: string; title: string }> = {
   later: { label: 'Not there yet', title: 'Added after this version of the code' },
   gone: { label: 'Gone', title: 'Removed: it was in the code before, and isn’t now' },
@@ -95,7 +91,6 @@ function changeSize(diff: readonly string[] | undefined): string | null {
   return [added && `+${added}`, removed && `−${removed}`].filter(Boolean).join(' ') || null;
 }
 
-type When = 'both' | 'before' | 'after';
 const WHEN: [When, string, string][] = [
   ['before', 'Before', 'The code as it was at that commit; what was added since is a shadow'],
   ['after', 'After', 'The code as it is now; what was removed is a shadow'],
@@ -357,6 +352,8 @@ export type GraphProps = {
   touring: boolean;
   onSelect: (kind: keyof Sel, id: string, additive: boolean) => void;
   onClear: () => void;
+  /** The version of the map on show (Before / After, or a proposal's), whenever it changes. */
+  onVersion?: (version: Version) => void;
 };
 
 /** Node ids a view is about: boxes directly, plus the ends of any arrows or gaps it names. */
@@ -393,31 +390,21 @@ export function MapGraph(p: GraphProps) {
   // On a map of a change: both versions at once, or only the code as it was, or only the code as it is now. Boxes keep
   // their places in all three, so flipping between Before and After shows what moved in and out.
   const [when, setWhen] = useState<When>('both');
-  const comparing = !!p.report?.since?.commit;
-  const view: When = comparing ? when : 'both';
-  const changeOf = (id: string): Change | null => p.report?.nodes[id]?.change?.kind ?? p.report?.edges[id]?.change?.kind ?? null;
+  const comparing = compares(p.report);
   // On a map with a proposal: the code now, with the change (or one of its options), or both at once (`plan.ts`).
   const [planPick, setPlan] = useState<Plan>('both');
-  const planIn = useMemo(() => planViews(p.map, (kind, id) => (kind === 'node' ? p.report?.nodes[id] : p.report?.edges[id])?.proposal?.state === 'pending'), [p.map, p.report]);
-  const plan: Plan = planIn.includes(planPick) ? planPick : 'both';
-  /** The way through a box or arrow is on, for a proposal's options: an arrow's own, or a box's at its end. */
-  const wayOf = (id: string): string | null => {
-    const n = p.map.nodes.find((x) => x.id === id);
-    if (n) return n.branch ?? null;
-    const e = p.map.edges.find((x) => x.id === id);
-    const end = (nid: string | undefined) => p.map.nodes.find((x) => x.id === nid)?.branch;
-    return e?.branch ?? end(e?.to) ?? end(e?.from) ?? null;
-  };
-  const proposalOf = (id: string) => p.report?.nodes[id]?.proposal ?? p.report?.edges[id]?.proposal ?? null;
-  /** A proposal's look, unless the version shown leaves it out (as the code is now, or another option). */
-  const shownProposal = (id: string): Proposed | null => {
-    const pr = proposalOf(id);
-    return pr && planMarks(plan, pr, wayOf(id)) ? { ...pr, quiet: plan !== 'both' } : null;
-  };
-  /** What isn't part of the version being shown stays on the map as a shadow, so the map keeps its shape. */
-  const ghostOf = (id: string): Ghost | null => (view === 'before' && changeOf(id) === 'added' ? 'later' : view === 'after' && changeOf(id) === 'removed' ? 'gone' : planGhost(plan, proposalOf(id), wayOf(id)));
-  /** In a single version nothing is "added" or "removed": it is simply there, or a shadow. What changed keeps its mark. */
-  const drawnAs = (kind: Change | null) => (view === 'both' || kind === 'changed' ? kind : null);
+  const planIn = useMemo(() => plansOf(p.map, p.report), [p.map, p.report]);
+  // How each box and arrow looks in the version shown (views.ts, shared with the export).
+  const marks = marksIn(p.map, p.report, { when, plan: planPick });
+  const view: When = marks.when;
+  const plan: Plan = marks.plan;
+  const { changeOf, wayOf, proposalOf } = marks;
+  const shownProposal = marks.proposal;
+  const ghostOf = marks.ghost;
+  const drawnAs = marks.drawnAs;
+  // The page's Export menu offers this version first.
+  const onVersion = p.onVersion;
+  useEffect(() => onVersion?.({ when: view, plan }), [view, plan, onVersion]);
   // Labels' places for one layout (and the arrows shown in it); a new layout starts with labels where their arrows put them.
   const placeKey = JSON.stringify([layout?.key ?? null, view, plan, ghost?.id ?? null]);
   // What the proposal's key needs to explain in this version: new boxes, and each kind of shadow on the map.

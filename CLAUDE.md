@@ -146,7 +146,12 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   with a "Ways through" key. A journey keeps its look: screens as cards, actions as pills, choices as diamonds, stage
   names over the first box of each stage, and no code. Wireframes are left out: at documentation size they shrink past
   reading, and they are HTML. The footer says what the check proved, like the top bar ("every part is in the code", or
-  how many didn't match), and when. Nothing leaves the machine: the browser saves the file.
+  how many didn't match), and when. Nothing leaves the machine: the browser saves the file. On a map with versions
+  (Before / After / Both on a map of a change; Now / With the change / each option / Both on a proposal), the menu
+  has a Version row set to the one on show (MapGraph reports it with `onVersion`), the picture draws that version
+  (faint outlines for what isn't in it, change colours and badges, proposals' looks), says which it is under the
+  picture, and the file name says it too. Which version shows what lives in `viewer/src/views.ts` (`marksIn`), used
+  by the page and the export alike.
 - **Choosing the layout** (`chooseLayout` and `layoutRouted` in `viewer/src/layout.ts`, `viewer/src/score.ts`,
   `viewer/src/paths.ts`): an area map is laid out three ways and drawn with the one that scores best. The candidates:
   `columns` (`layoutColumns`: each area's steps in columns, areas left to right, rings for loops; the arrows are
