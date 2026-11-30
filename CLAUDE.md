@@ -136,6 +136,14 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   way to where they meet. A wrapper gets no box of its own: it folds into the box it serves (like any step that hands
   on), and when it fills in or changes what it passes (the owner, a mode), that box's explanation says so and cites
   the wrapper's line, so its code opens with the box. Both are Claude's judgement, not checked.
+- **Export** (`viewer/src/export.ts`, `export-menu.tsx`): the top bar's Export button saves the map as a picture for
+  documentation: SVG or PNG (drawn from the SVG at 2×, through a `data:` URL since the page's CSP allows only those
+  images), light or dark, transparent background, named after the map. It is drawn from the same layout and arrow
+  paths as the page (`layoutMap`, `linkGeometry`, `placeLabels`), as the map is (what answers added included). A
+  label with no room becomes a number on its arrow, listed under the picture with the arrow's two boxes; a key says
+  what dotted, red dashed, purple dashed and `?` mean when the map has them; "Add each box's explanation" lists every
+  box's `explain`. The footer says what the check proved, like the top bar ("every part is in the code", or how many
+  didn't match), and when. Nothing leaves the machine: the browser saves the file.
 - **Choosing the layout** (`chooseLayout` and `layoutRouted` in `viewer/src/layout.ts`, `viewer/src/score.ts`,
   `viewer/src/paths.ts`): an area map is laid out three ways and drawn with the one that scores best. The candidates:
   `columns` (`layoutColumns`: each area's steps in columns, areas left to right, rings for loops; the arrows are

@@ -559,3 +559,13 @@ body.resizing-bubble { cursor: nwse-resize; user-select: none; }
 .link-label.dot:not(:hover) > * { display: none; }
 .link-label.dot:not(:hover)::after { content: "⋯"; font-size: 13px; font-weight: 700; line-height: 1; }
 .link-label.dot:hover { z-index: 10; }
+
+/* Export (export-menu.tsx): a small menu under its button in the top bar. */
+.export { position: relative; }
+.export-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: 300px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); display: grid; gap: 10px; }
+.export-note { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.export-row { display: flex; align-items: center; gap: 6px; }
+.export-theme { flex: 1; font-size: 13px; }
+.pill-btn.small { padding: 4px 12px; font-size: 12.5px; }
+.export-notes { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.export-problem { margin: 0; color: var(--dead); font-size: 12.5px; }

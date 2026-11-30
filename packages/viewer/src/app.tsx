@@ -8,6 +8,7 @@ import { ChatAsk, Composer } from './composer';
 import { Dock } from './dock';
 import { ConversationButton } from './history';
 import { SelectionBubble } from './bubble';
+import { ExportMenu } from './export-menu';
 import { MapGraph } from './graph';
 import { Home } from './home';
 import { navigate, usePath } from './nav';
@@ -263,6 +264,7 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
           <MapSwitcher mapId={mapId} question={s.map?.question ?? s.job?.question ?? ''} making={s.job?.kind === 'make'} />
         </div>
         <MapStatus report={s.report} />
+        {drawn && <ExportMenu mapId={mapId} map={drawn} report={s.report} added={added} />}
         <a className="pill-btn" href={pageUrl()} title="Ask a new question and make a map for it">New map</a>
         <StopButton busy={!!s.job} agentName={s.agent.name} onStopped={onStopped} onError={(message) => dispatch({ type: 'error', message })} />
         <span className={s.connected ? 'live on' : 'live'} title={s.connected ? 'Connected to illuminate' : 'Reconnecting to illuminate…'} />
