@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseMap } from '@illuminate/core';
-import { branchNames, gapLabel, hasBranches, labelWidth, layoutKey, layoutMap, loopCycle, loopsBack, ringsOf, rowOf, sides, type Box, type Layout } from '../src/layout';
+import { branchNames, gapLabel, hasBranches, labelWidth, layoutColumns, layoutKey, layoutMap, loopCycle, loopsBack, ringsOf, rowOf, sides, type Box, type Layout } from '../src/layout';
 
 const map = (() => {
   const r = parseMap(JSON.parse(readFileSync(fileURLToPath(new URL('../../core/test/fixtures/care-app.map.json', import.meta.url)), 'utf8')));
@@ -353,7 +353,7 @@ describe('gaps between areas', () => {
     return r.map;
   };
   const gap = async (label: string) => {
-    const l = await layoutMap(twoAreas(label));
+    const l = await layoutColumns(twoAreas(label));
     return l.areas.b!.x - (l.areas.a!.x + l.areas.a!.w);
   };
 
@@ -460,7 +460,7 @@ describe('loops drawn as rings', () => {
   });
 
   it('draws a ring across two areas round the gap between them, without its arrows crossing', async () => {
-    const l = await layoutMap(across);
+    const l = await layoutColumns(across);
     sound(across, l);
     expect(l.rings).toEqual([['draft', 'read', 'check', 'fix']]);
     // The area it starts in on the left, the other on the right, lined up.
@@ -484,7 +484,7 @@ describe('loops drawn as rings', () => {
       ['form', 'start'], ['start', 'create'], ['create', 'wait'], ['wait', 'register'], ['register', 'retry'], ['retry', 'backoff'], ['backoff', 'register'], ['retry', 'fail'], ['fail', 'shown'],
     ]);
     expect(ringsOf(m)).toEqual([{ order: ['register', 'retry', 'backoff'], areas: ['chain', 'server'] }]);
-    const l = await layoutMap(m);
+    const l = await layoutColumns(m);
     sound(m, l);
     expect(l.areas.dash!.x).toBeLessThan(l.areas.server!.x);
     expect(l.areas.server!.x + l.areas.server!.w).toBeLessThan(l.areas.chain!.x);
@@ -495,7 +495,7 @@ describe('loops drawn as rings', () => {
     const m = build(['claude', 'checker'], [['draft', 'claude'], ['read', 'checker'], ['check', 'checker'], ['judge', 'checker']], [
       ['draft', 'read'], ['read', 'check'], ['check', 'judge'], ['judge', 'draft'],
     ]);
-    const l = await layoutMap(m);
+    const l = await layoutColumns(m);
     sound(m, l);
     const [read, check, judge] = ['read', 'check', 'judge'].map((id) => at(m, l, id));
     expect(check!.x).toBeGreaterThan(read!.x);
@@ -504,7 +504,7 @@ describe('loops drawn as rings', () => {
   });
 
   it('draws a ring inside one area as two columns, up the left and down the right', async () => {
-    const l = await layoutMap(inOne);
+    const l = await layoutColumns(inOne);
     sound(inOne, l);
     const [draft, read, check, fail] = ['draft', 'read', 'check', 'fail'].map((id) => mid(at(inOne, l, id)));
     expect(read!.y).toBeLessThan(draft!.y);
@@ -519,12 +519,13 @@ describe('loops drawn as rings', () => {
     if (!r.ok) throw new Error(r.problems.join('\n'));
     const before = await layoutMap(across);
     const after = await layoutMap(r.map, [], new Set(['more', 'more-e']));
+    expect(after.chosen?.name).toBe(before.chosen?.name);
     expect(after.rings).toEqual(before.rings);
     for (const id of ['draft', 'read', 'check', 'fix']) expect(after.nodes[id]).toEqual(before.nodes[id]);
   });
 
   it('lays a map with no loop out with no rings', async () => {
-    expect((await layoutMap(map)).rings).toBeUndefined();
+    expect((await layoutColumns(map)).rings).toBeUndefined();
   });
 });
 

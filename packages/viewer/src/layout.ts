@@ -5,6 +5,7 @@
 // What answers added is laid out around the map as it was first drawn, so the boxes someone already knows never move:
 // additions to an existing area go in rows below its steps, new areas go to the right.
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
+import { scoreLayout, type LayoutScore } from './score';
 import type { CodeMap } from './types';
 
 export const NODE_W = 232;
@@ -27,11 +28,19 @@ export type Layout = {
   lanes?: boolean;
   /** Loops drawn as rings (`ringsOf`): each ring's boxes, in the order you go round. Arrows between them aren't arcs. */
   rings?: string[][];
+  /** An area map: which of the candidate layouts was chosen, and how each scored (`chooseLayout`). */
+  chosen?: { name: LayoutName; scores: Partial<Record<LayoutName, LayoutScore>> };
 };
 
+/** The candidate layouts for an area map: areas in columns (`layoutWhole`), or routed in one pass, down or across. */
+export type LayoutName = 'columns' | 'routed-down' | 'routed-right';
+
 export type Point = [number, number];
-/** An arrow drawn through these points; its words sit on the middle of segment `label` (from `points[label]`). */
-export type Route = { points: Point[]; label: number };
+/**
+ * An arrow drawn through these points; its words sit at `at` when the layout placed them, else on the middle of segment
+ * `label` (from `points[label]`).
+ */
+export type Route = { points: Point[]; label: number; at?: Point };
 
 /** A journey drawn as one main path with branches below it: any box or arrow on it names a branch. */
 export const hasBranches = (map: CodeMap): boolean => map.view === 'journey' && [...map.nodes, ...map.edges].some((x) => !!x.branch);
@@ -141,11 +150,12 @@ async function arrange(map: CodeMap, extra: readonly ExtraEdge[], added: Readonl
   // A timeline puts everything in its place in time, what answers added included (so known boxes can move).
   if (map.view === 'timeline') return layoutLanes(map, extra);
   const addedNodes = map.nodes.filter((n) => added.has(n.id));
-  if (!addedNodes.length) return layoutWhole(map, extra);
+  if (!addedNodes.length) return chooseLayout(map, extra);
 
+  // The layout is chosen for the map as it was first drawn, so what answers add never changes which one it is.
   const base = withoutIds(map, added);
   const baseIds = new Set(base.nodes.map((n) => n.id));
-  const l = await layoutWhole(base, extra.filter((x) => baseIds.has(x.from) && baseIds.has(x.to)));
+  const l = await chooseLayout(base, extra.filter((x) => baseIds.has(x.from) && baseIds.has(x.to)));
   const engine = await getElk();
   const areas: Record<string, Box> = Object.fromEntries(Object.entries(l.areas).map(([id, b]) => [id, { ...b }]));
   const nodes: Record<string, Box> = { ...l.nodes };
@@ -200,8 +210,30 @@ async function arrange(map: CodeMap, extra: readonly ExtraEdge[], added: Readonl
   }
 
   const boxes = Object.values(areas);
+  // A routed arrow moves with its boxes when both slid down by the same amount; otherwise it loses its route and is
+  // drawn the usual way.
+  let routes: Record<string, Route> | undefined;
+  if (l.routes) {
+    routes = {};
+    const ends = new Map(links(base, extra).map((k) => [k.id, k]));
+    for (const [id, r] of Object.entries(l.routes)) {
+      const k = ends.get(id);
+      const a = k && shift[areaOf.get(k.from) ?? ''];
+      const b = k && shift[areaOf.get(k.to) ?? ''];
+      if (a === undefined || b === undefined || a !== b) continue;
+      routes[id] = { ...r, points: r.points.map(([px, py]) => [px, py + a]), ...(r.at ? { at: [r.at[0], r.at[1] + a] as Point } : {}) };
+    }
+  }
   // A ring the original map was laid out with stays one: its boxes haven't moved.
-  return { areas, nodes, width: Math.max(0, ...boxes.map((b) => b.x + b.w)), height: Math.max(0, ...boxes.map((b) => b.y + b.h)), ...(l.rings ? { rings: l.rings } : {}) };
+  return {
+    areas,
+    nodes,
+    width: Math.max(0, ...boxes.map((b) => b.x + b.w)),
+    height: Math.max(0, ...boxes.map((b) => b.y + b.h)),
+    ...(l.rings ? { rings: l.rings } : {}),
+    ...(routes ? { routes } : {}),
+    ...(l.chosen ? { chosen: l.chosen } : {}),
+  };
 }
 
 /** A journey wider than this is wrapped onto rows, read like lines of text, so it uses the height of the screen too. */
@@ -659,6 +691,180 @@ async function layoutRingArea(engine: Engine, areaId: string, others: readonly {
   const boxes = Object.values(nodes);
   return { nodes, size: { w: Math.max(...boxes.map((b) => b.x + b.w)) + PAD.side, h: Math.max(...boxes.map((b) => b.y + b.h), rest ? rest.size.h - PAD.bottom : 0) + PAD.bottom } };
 }
+
+/**
+ * An area map laid out in one ELK pass: areas are containers laid out with their boxes, so arrows between areas shape
+ * the inside of each area too; arrows are routed around boxes (straight runs with rounded corners), each leaving and
+ * entering its boxes at a spot of its own; and labels sit on their arrows, with room made for them. Where it starts goes
+ * first, and loops are broken in the map's own order, so the arrows that go back are the ones that close a loop.
+ */
+export async function layoutRouted(map: CodeMap, extra: readonly ExtraEdge[], direction: 'DOWN' | 'RIGHT'): Promise<Layout> {
+  const engine = await getElk();
+  const all = links(map, extra);
+  const claim = new Map(map.absences.map((a) => [`a:${a.id}`, a.claim.length > 28 ? `${a.claim.slice(0, 26)}…` : a.claim]));
+  const words = new Map<string, string>([...map.edges.map((e) => [`e:${e.id}`, e.label] as [string, string]), ...claim]);
+  const used = map.areas.filter((a) => map.nodes.some((n) => n.area === a.id));
+  // A way in goes first, unless an arrow comes into it (ELK can't put a box first that something leads to).
+  const arrivedAt = new Set(all.map((l) => l.to));
+  const out = await engine.layout({
+    id: 'root',
+    layoutOptions: {
+      ...LAYERED,
+      'elk.direction': direction,
+      'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+      'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.layered.cycleBreaking.strategy': 'MODEL_ORDER',
+      'elk.spacing.nodeNode': '40',
+      'elk.layered.spacing.nodeNodeBetweenLayers': '64',
+      'elk.spacing.edgeNode': '20',
+      'elk.spacing.edgeEdge': '14',
+      'elk.layered.spacing.edgeNodeBetweenLayers': '20',
+      'elk.layered.spacing.edgeEdgeBetweenLayers': '14',
+      'elk.spacing.edgeLabel': '4',
+      'elk.spacing.componentComponent': '60',
+      'elk.json.edgeCoords': 'ROOT',
+      'elk.json.shapeCoords': 'ROOT',
+    },
+    children: used.map((a) => ({
+      id: `area:${a.id}`,
+      layoutOptions: { 'elk.padding': `[top=${PAD.top},left=${PAD.side},bottom=${PAD.bottom},right=${PAD.side}]` },
+      children: map.nodes.filter((n) => n.area === a.id).map((n) => ({
+        id: n.id,
+        width: NODE_W,
+        height: NODE_H,
+        ...(n.kind === 'entry' && !arrivedAt.has(n.id) ? { layoutOptions: { 'elk.layered.layering.layerConstraint': 'FIRST' } } : {}),
+      })),
+    })),
+    edges: all.map((l): ElkExtendedEdge => {
+      const text = words.get(l.id);
+      return { id: l.id, sources: [l.from], targets: [l.to], ...(text ? { labels: [{ id: `${l.id}:label`, text, width: labelWidth(text), height: LABEL_H, layoutOptions: { 'elk.edgeLabels.inline': 'true' } }] } : {}) };
+    }),
+  });
+  const areas: Record<string, Box> = {};
+  const nodes: Record<string, Box> = {};
+  for (const a of out.children ?? []) {
+    const id = a.id.slice('area:'.length);
+    const ax = a.x ?? 0;
+    const ay = a.y ?? 0;
+    areas[id] = { x: ax, y: ay, w: a.width ?? 0, h: a.height ?? 0 };
+    for (const n of a.children ?? []) nodes[n.id] = { x: (n.x ?? 0) - ax, y: (n.y ?? 0) - ay, w: NODE_W, h: NODE_H };
+  }
+  const routes: Record<string, Route> = {};
+  for (const e of (out.edges ?? []) as ElkExtendedEdge[]) {
+    const pts: Point[] = [];
+    for (const sec of e.sections ?? []) {
+      for (const p of [sec.startPoint, ...(sec.bendPoints ?? []), sec.endPoint]) {
+        const last = pts[pts.length - 1];
+        if (last && Math.abs(last[0] - p.x) < 0.5 && Math.abs(last[1] - p.y) < 0.5) continue;
+        // Where ELK steps sideways between two points (crossing an area's edge), make it a corner instead.
+        if (last && Math.abs(last[0] - p.x) > 0.5 && Math.abs(last[1] - p.y) > 0.5) {
+          const before = pts[pts.length - 2];
+          const wasVertical = before ? Math.abs(before[0] - last[0]) < 0.5 : true;
+          pts.push(wasVertical ? [last[0], p.y] : [p.x, last[1]]);
+        }
+        pts.push([p.x, p.y]);
+      }
+    }
+    if (pts.length < 2) continue;
+    // Points less than a pixel out of line are on the same line.
+    for (let i = 1; i < pts.length; i++) {
+      const [p, q] = [pts[i - 1]!, pts[i]!];
+      if (Math.abs(p[0] - q[0]) < 1) q[0] = p[0];
+      if (Math.abs(p[1] - q[1]) < 1) q[1] = p[1];
+    }
+    // Each end sits on the side of its own box that the arrow comes from, square to it. (ELK's ends can land inside a
+    // box when an arrow crosses into an area.)
+    const link = all.find((k) => k.id === e.id);
+    const absBox = (id: string): Box | null => {
+      const n = map.nodes.find((x) => x.id === id);
+      const a = n && areas[n.area];
+      const b = nodes[id];
+      return a && b ? { x: a.x + b.x, y: a.y + b.y, w: b.w, h: b.h } : null;
+    };
+    const onSide = (end: Point, near: Point, box: Box): Point[] => {
+      const clampY = Math.min(Math.max(near[1], box.y + 10), box.y + box.h - 10);
+      const clampX = Math.min(Math.max(near[0], box.x + 12), box.x + box.w - 12);
+      if (near[0] <= box.x) return near[1] === clampY ? [[box.x, clampY]] : [[near[0], clampY], [box.x, clampY]];
+      if (near[0] >= box.x + box.w) return near[1] === clampY ? [[box.x + box.w, clampY]] : [[near[0], clampY], [box.x + box.w, clampY]];
+      if (near[1] <= box.y) return near[0] === clampX ? [[clampX, box.y]] : [[clampX, near[1]], [clampX, box.y]];
+      if (near[1] >= box.y + box.h) return near[0] === clampX ? [[clampX, box.y + box.h]] : [[clampX, near[1]], [clampX, box.y + box.h]];
+      return [end];
+    };
+    const fromBox = link && absBox(link.from);
+    const toBox = link && absBox(link.to);
+    if (toBox && pts.length >= 2) {
+      const tail = onSide(pts[pts.length - 1]!, pts[pts.length - 2]!, toBox);
+      pts.splice(pts.length - 1, 1, ...tail);
+    }
+    if (fromBox && pts.length >= 2) {
+      const head = onSide(pts[0]!, pts[1]!, fromBox).reverse();
+      pts.splice(0, 1, ...head);
+    }
+    // A step of a few pixels between two parallel runs (ELK leaves these where an arrow enters an area) reads as a
+    // glitch: line the runs up instead, moving the rest of the arrow (its end slides along its box's side).
+    for (let i = 1; i + 2 < pts.length; i++) {
+      const a = pts[i - 1]!;
+      const b = pts[i]!;
+      const c = pts[i + 1]!;
+      const d = pts[i + 2]!;
+      // b → c is the step; k is the coordinate it changes (1: up or down, 0: sideways).
+      const k: 0 | 1 = Math.abs(b[0] - c[0]) < 0.5 ? 1 : 0;
+      const other: 0 | 1 = k === 1 ? 0 : 1;
+      if (Math.abs(b[other] - c[other]) > 0.5 || Math.abs(b[k] - c[k]) >= 10) continue;
+      // The runs either side of it keep that coordinate: a → b and c → d.
+      if (Math.abs(a[k] - b[k]) > 0.5 || Math.abs(c[k] - d[k]) > 0.5) continue;
+      // Move the whole run after the step (every point on it, up to where it turns) into line.
+      const was = c[k];
+      for (let j = i + 1; j < pts.length && Math.abs(pts[j]![k] - was) <= 0.5; j++) pts[j]![k] = b[k];
+      pts.splice(i + 1, 1);
+    }
+    const lab = e.labels?.[0];
+    const at: Point | undefined = lab && lab.x !== undefined && lab.y !== undefined ? [lab.x + (lab.width ?? 0) / 2, lab.y + (lab.height ?? 0) / 2] : undefined;
+    // The segment the label is on, for when only a segment is known.
+    let seg = 0;
+    if (at) {
+      let best = Infinity;
+      for (let i = 1; i < pts.length; i++) {
+        const [x1, y1] = pts[i - 1]!;
+        const [x2, y2] = pts[i]!;
+        const d = Math.hypot(Math.max(Math.min(x1, x2) - at[0], 0, at[0] - Math.max(x1, x2)), Math.max(Math.min(y1, y2) - at[1], 0, at[1] - Math.max(y1, y2)));
+        if (d < best) [best, seg] = [d, i - 1];
+      }
+    }
+    routes[e.id] = { points: pts, label: seg, ...(at ? { at } : {}) };
+  }
+  const boxes = Object.values(areas);
+  return { areas, nodes, routes, width: Math.max(0, ...boxes.map((b) => b.x + b.w)), height: Math.max(0, ...boxes.map((b) => b.y + b.h)) };
+}
+
+/**
+ * The layout an area map is drawn with: each candidate (`LayoutName`) is laid out and scored on what makes a map hard to
+ * read (score.ts: arrows under boxes or on top of each other, hidden labels, crossings, detours, shrinking to fit), and
+ * the lowest score wins; on a tie, the earlier candidate. Deterministic: the same map always gets the same layout.
+ */
+export async function chooseLayout(map: CodeMap, extra: readonly ExtraEdge[]): Promise<Layout> {
+  const claim = new Map(map.absences.map((a) => [`a:${a.id}`, a.claim.length > 28 ? `${a.claim.slice(0, 26)}…` : a.claim]));
+  const labelled = links(map, extra).map((l) => ({ ...l, label: map.edges.find((e) => `e:${e.id}` === l.id)?.label ?? claim.get(l.id) }));
+  const candidates: [LayoutName, Layout][] = [['columns', await layoutWhole(map, extra)]];
+  // A routed layout that fails (ELK can reject an unusual graph) is simply not a candidate.
+  for (const [name, direction] of [['routed-down', 'DOWN'], ['routed-right', 'RIGHT']] as const) {
+    try {
+      candidates.push([name, await layoutRouted(map, extra, direction)]);
+    } catch {
+      // The columns layout is always there to fall back on.
+    }
+  }
+  const scores: Partial<Record<LayoutName, LayoutScore>> = {};
+  let best = candidates[0]!;
+  for (const c of candidates) {
+    scores[c[0]] = scoreLayout(map, c[1], labelled);
+    if (scores[c[0]]!.score < scores[best[0]]!.score) best = c;
+  }
+  return { ...best[1], chosen: { name: best[0], scores } };
+}
+
+/** The "columns" candidate on its own: each area's steps in columns, areas left to right (with rings for loops). */
+export const layoutColumns = (map: CodeMap, extra: readonly ExtraEdge[] = []): Promise<Layout> => layoutWhole(map, extra);
 
 async function layoutWhole(map: CodeMap, extra: readonly ExtraEdge[]): Promise<Layout> {
   const engine = await getElk();

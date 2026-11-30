@@ -11,7 +11,6 @@ import {
   Panel,
   Position,
   ReactFlow,
-  getBezierPath,
   getSmoothStepPath,
   useReactFlow,
   useStore,
@@ -21,6 +20,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { placeLabels, type LabelInput, type LabelPlace, type Rect } from './labels';
+import { cornered, linkPath, linkShapes, type Link } from './paths';
 import { JOURNEY_ROW_GAP, layoutKey, layoutMap, loopCycle, loopsBack, NODE_H, NODE_W, rowOf, sides, type ExtraEdge, type Layout, type Route } from './layout';
 import type { Sel, View } from './state';
 import { ScreenThumb } from './screen';
@@ -300,77 +300,13 @@ function AreaNode({ data }: NodeProps<AreaNodeT>) {
   );
 }
 
-/** A curve bent `offset` px to one side of the straight line, with its label at the bend. */
-/**
- * An arrow back to an earlier step, drawn as half an ellipse so it reads as a loop, not a step: up over the boxes (or
- * out to the right of two boxes stacked in a column) and back down. Returns its path and where its label goes (the top
- * of the arc, or its far side).
- */
-function loopPath(sx: number, sy: number, tx: number, ty: number, how: 'over' | 'side'): [string, number, number] {
-  if (how === 'over') {
-    const rx = Math.max(Math.abs(tx - sx) / 2, 40);
-    const ry = Math.max(70, Math.min(170, Math.abs(tx - sx) * 0.32));
-    // Over the top: clockwise on screen when going right, anticlockwise when going back left.
-    const sweep = sx < tx ? 1 : 0;
-    return [`M ${sx} ${sy} A ${rx} ${ry} 0 0 ${sweep} ${tx} ${ty}`, (sx + tx) / 2, (sy + ty) / 2 - ry];
-  }
-  const ry = Math.max(Math.abs(ty - sy) / 2, 40);
-  const rx = Math.max(60, Math.min(150, Math.abs(ty - sy) * 0.32));
-  // Out to the right: clockwise when going down, anticlockwise when going back up.
-  const sweep = sy < ty ? 1 : 0;
-  return [`M ${sx} ${sy} A ${rx} ${ry} 0 0 ${sweep} ${tx} ${ty}`, Math.max(sx, tx) + rx, (sy + ty) / 2];
-}
-
-function bentPath(sx: number, sy: number, tx: number, ty: number, offset: number): [string, number, number] {
-  const len = Math.hypot(tx - sx, ty - sy) || 1;
-  const nx = -(ty - sy) / len;
-  const ny = (tx - sx) / len;
-  const cx = (sx + tx) / 2 + nx * offset * 2;
-  const cy = (sy + ty) / 2 + ny * offset * 2;
-  return [`M ${sx} ${sy} Q ${cx} ${cy} ${tx} ${ty}`, (sx + tx) / 2 + nx * offset, (sy + ty) / 2 + ny * offset];
-}
-
-/**
- * A path through these points with rounded corners, and where its label goes: the middle of segment `at` when given,
- * otherwise of its longest level stretch.
- */
-function cornered(points: [number, number][], r = 18, at?: number): [string, number, number] {
-  let d = `M ${points[0]![0]} ${points[0]![1]}`;
-  for (let i = 1; i < points.length - 1; i++) {
-    const [px, py] = points[i - 1]!;
-    const [x, y] = points[i]!;
-    const [nx, ny] = points[i + 1]!;
-    const a = Math.min(r, Math.hypot(x - px, y - py) / 2);
-    const b = Math.min(r, Math.hypot(nx - x, ny - y) / 2);
-    const ux = Math.sign(x - px), uy = Math.sign(y - py), vx = Math.sign(nx - x), vy = Math.sign(ny - y);
-    d += ` L ${x - ux * a} ${y - uy * a} Q ${x} ${y} ${x + vx * b} ${y + vy * b}`;
-  }
-  const last = points[points.length - 1]!;
-  d += ` L ${last[0]} ${last[1]}`;
-  const [p, q] = at !== undefined ? [points[at], points[at + 1]] : [];
-  if (p && q) return [d, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-  let best: [number, number, number] = [0, points[0]![0], points[0]![1]];
-  for (let i = 1; i < points.length; i++) {
-    const [px, py] = points[i - 1]!;
-    const [x, y] = points[i]!;
-    if (py === y && Math.abs(x - px) > best[0]) best = [Math.abs(x - px), (px + x) / 2, y];
-  }
-  return [d, best[1], best[2]];
-}
-
 function LinkEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, data }: EdgeProps<LinkEdgeT>) {
-  const [path, lx, ly] = data?.loop
-    ? loopPath(sourceX, sourceY, targetX, targetY, data.loop)
-    : data?.route
-    ? cornered(data.route.points, 18, data.route.label)
-    : data?.wrapY !== undefined && sourcePosition === Position.Right
+  const [path, lx, ly] = !data || data.loop || data.route || data.wrapY === undefined
+    ? linkPath(sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, { loop: data?.loop, route: data?.route, offset: data?.offset })
+    : sourcePosition === Position.Right
     // Back up to an earlier row: out of the side, up to the gap between the rows, along it, and in from below.
     ? cornered([[sourceX, sourceY], [sourceX + 30, sourceY], [sourceX + 30, data.wrapY], [targetX, data.wrapY], [targetX, targetY]])
-    : data?.wrapY !== undefined
-    ? getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, borderRadius: 18, centerY: data.wrapY })
-    : data?.offset
-    ? bentPath(sourceX, sourceY, targetX, targetY, data.offset)
-    : getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+    : getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, borderRadius: 18, centerY: data.wrapY });
   if (!data) return null;
   const moved = data.place && data.place !== 'dot' ? data.place : null;
   // A label with no room for its words is a small "⋯" pill on its arrow, showing its words when pointed at or selected.
@@ -654,10 +590,6 @@ export function MapGraph(p: GraphProps) {
     if (!layout) return [];
     const marker = (color: string) => ({ type: MarkerType.ArrowClosed, width: 16, height: 16, color });
     const on = (id: string) => !!hl?.has(id);
-    const handles = (from: string, to: string) => {
-      const [a, b] = sides(p.map, layout.layout, from, to);
-      return { sourceHandle: `s${a}`, targetHandle: `t${b}` };
-    };
     // Arrows between rows of a wrapped journey share the gap between those rows; each gets its own height in it.
     const inGap = new Map<number, number>();
     const wrapY = (from: string, to: string): number | undefined => {
@@ -671,30 +603,20 @@ export function MapGraph(p: GraphProps) {
       inGap.set(lower, used + 1);
       return tops[lower]! - JOURNEY_ROW_GAP / 2 + (used % 2 ? 1 : -1) * Math.ceil(used / 2) * 18;
     };
-    // Arrows back to an earlier step are arcs (`loopsBack`); journeys and timelines route theirs already.
-    const back = loopIds;
-    const centre = (id: string) => {
-      const n = p.map.nodes.find((x) => x.id === id);
-      const b = layout.layout.nodes[id];
-      const a = n ? layout.layout.areas[n.area] : undefined;
-      return b ? { x: (a?.x ?? 0) + b.x + b.w / 2, y: (a?.y ?? 0) + b.y + b.h / 2 } : { x: 0, y: 0 };
-    };
-    // A loop drawn as a ring (`ringsOf`) is round already: its arrows take the usual path, only dotted.
-    const ringOf = new Map((layout.layout.rings ?? []).flatMap((r, i) => r.map((id) => [id, i] as const)));
-    const inRing = (e: { from: string; to: string }) => ringOf.has(e.from) && ringOf.get(e.from) === ringOf.get(e.to);
-    // Otherwise a loop arrow gets a round arc only where one stays clear of the boxes: over the top of two boxes in a
-    // row, or out to the side of two in a column. Ends a row apart and a column apart would need the arc to drop
-    // behind whatever sits between them, so the arrow keeps its usual path, dotted.
-    const loopOf = (e: { id: string; from: string; to: string }): 'over' | 'side' | undefined => {
-      if (!back.has(e.id) || inRing(e)) return undefined;
-      const dx = Math.abs(centre(e.to).x - centre(e.from).x);
-      const dy = Math.abs(centre(e.to).y - centre(e.from).y);
-      if (dx < NODE_W * 0.75) return 'side';
-      return dy < NODE_H / 2 ? 'over' : undefined;
-    };
+    // How each arrow is drawn (paths.ts): loops as arcs where they fit, routed arrows along their routes, arrows between
+    // the same two boxes bent apart. Worked out for exactly the arrows drawn here.
+    const fixes = (a: { from: string; to: string }) => ghost?.connects?.from === a.from && ghost.connects.to === a.to;
+    const drawnLinks: Link[] = [
+      ...p.map.edges.map((e) => ({ id: `e:${e.id}`, from: e.from, to: e.to })),
+      ...p.map.absences.flatMap((a) => (a.between && !fixes(a.between) ? [{ id: `a:${a.id}`, from: a.between.from, to: a.between.to }] : [])),
+      ...(ghost?.connects ? [{ id: `x:${ghost.id}`, from: ghost.connects.from, to: ghost.connects.to }] : []),
+    ];
+    const shapes = linkShapes(p.map, layout.layout, drawnLinks);
+    const shapeOf = (id: string) => shapes.get(id) ?? { sourceHandle: 'sb', targetHandle: 'tt', back: false };
     const out: LinkEdgeT[] = p.map.edges.map((e) => {
       const confirmed = !!p.report && p.report.edges[e.id]?.status !== 'unconfirmed';
-      const loop = loopOf(e);
+      const shape = shapeOf(`e:${e.id}`);
+      const loop = shape.loop;
       const proposal = shownProposal(e.id);
       const change = drawnAs(p.report?.edges[e.id]?.change?.kind ?? null);
       // An arrow is a shadow when it isn't in this version, or when a box at either end isn't.
@@ -706,9 +628,10 @@ export function MapGraph(p: GraphProps) {
         id: `e:${e.id}`,
         source: e.from,
         target: e.to,
-        ...(loop === 'over' ? { sourceHandle: 'st', targetHandle: 'tt' } : loop === 'side' ? { sourceHandle: 'sr', targetHandle: 'tr' } : handles(e.from, e.to)),
+        sourceHandle: shape.sourceHandle,
+        targetHandle: shape.targetHandle,
         type: 'link' as const,
-        className: cls('link', `link-${variant}`, back.has(e.id) && 'link-loop', !confirmed && 'unconfirmed', proposalClass(proposal), changeClass(change), shadow && 'ghost', branchClass(branch), on(e.id) && 'hl', !!hl && !on(e.id) && 'dim', sel.edges.includes(e.id) && 'selected'),
+        className: cls('link', `link-${variant}`, shape.back && 'link-loop', !confirmed && 'unconfirmed', proposalClass(proposal), changeClass(change), shadow && 'ghost', branchClass(branch), on(e.id) && 'hl', !!hl && !on(e.id) && 'dim', sel.edges.includes(e.id) && 'selected'),
         markerEnd: marker(shadow ? 'var(--line)' : branch ? `var(--branch-${branch.colour})` : loop ? 'var(--path)' : proposal?.state === 'pending' && proposal.kind !== 'remove' ? 'var(--ai)' : change === 'added' ? 'var(--ok)' : change === 'removed' ? 'var(--dead)' : on(e.id) ? 'var(--path)' : 'var(--line-strong)'),
         zIndex: 1,
         data: {
@@ -716,7 +639,8 @@ export function MapGraph(p: GraphProps) {
           loop,
           onHover: (on: boolean) => pointAt('edge', e.id, on),
           wrapY: wrapY(e.from, e.to),
-          route: layout.layout.routes?.[`e:${e.id}`],
+          route: shape.route,
+          offset: shape.offset,
           branch,
           variant,
           proposal,
@@ -730,7 +654,6 @@ export function MapGraph(p: GraphProps) {
         },
       };
     });
-    const fixes = (a: { from: string; to: string }) => ghost?.connects?.from === a.from && ghost.connects.to === a.to;
     for (const a of p.map.absences) {
       if (!a.between) continue;
       // While a fix for this gap is proposed, its green arrow takes the gap's place.
@@ -742,14 +665,16 @@ export function MapGraph(p: GraphProps) {
         hidden: view === 'before',
         source: a.between.from,
         target: a.between.to,
-        ...handles(a.between.from, a.between.to),
+        sourceHandle: shapeOf(`a:${a.id}`).sourceHandle,
+        targetHandle: shapeOf(`a:${a.id}`).targetHandle,
         type: 'link',
         className: cls('link', 'link-absence', !confirmed && 'unconfirmed', on(a.id) && 'hl', !!hl && !on(a.id) && 'dim', sel.absences.includes(a.id) && 'selected'),
         markerEnd: marker('var(--dead)'),
         zIndex: 1,
         data: {
           label: shortClaim(a.claim),
-          route: layout.layout.routes?.[`a:${a.id}`],
+          route: shapeOf(`a:${a.id}`).route,
+          offset: shapeOf(`a:${a.id}`).offset,
           variant: 'absence',
           confirmed,
           hl: on(a.id),
@@ -764,25 +689,13 @@ export function MapGraph(p: GraphProps) {
         id: `g:${ghost.id}`,
         source: ghost.connects.from,
         target: ghost.connects.to,
-        ...handles(ghost.connects.from, ghost.connects.to),
+        sourceHandle: shapeOf(`x:${ghost.id}`).sourceHandle,
+        targetHandle: shapeOf(`x:${ghost.id}`).targetHandle,
         type: 'link',
         className: 'link link-ghost',
         markerEnd: marker('var(--ok)'),
         zIndex: 2,
-        data: { label: `+ ${ghost.connects.label}`, route: layout.layout.routes?.[`x:${ghost.id}`], variant: 'ghost', confirmed: true, hl: true, dim: false, selected: false },
-      });
-    }
-    // Arrows that join the same two steps (either way round) bend apart, so each line and label stays visible.
-    const byPair = new Map<string, LinkEdgeT[]>();
-    for (const e of out) {
-      const key = [e.source, e.target].sort().join('|');
-      byPair.set(key, [...(byPair.get(key) ?? []), e]);
-    }
-    for (const group of byPair.values()) {
-      // A routed arrow (a journey with branches) already has a path of its own.
-      if (group.length < 2 || group.some((e) => e.data?.route)) continue;
-      group.forEach((e, i) => {
-        if (e.data) e.data.offset = (i - (group.length - 1) / 2) * 44;
+        data: { label: `+ ${ghost.connects.label}`, route: shapeOf(`x:${ghost.id}`).route, offset: shapeOf(`x:${ghost.id}`).offset, variant: 'ghost', confirmed: true, hl: true, dim: false, selected: false },
       });
     }
     // Labels moved off boxes and each other, once worked out for this layout (see the effect below).
@@ -875,17 +788,24 @@ export function MapGraph(p: GraphProps) {
       }
       const duration = firstFit.current ? 0 : 650;
       firstFit.current = false;
-      // Keep clear of the dock along the bottom. On a journey with branches, arrows can run above the top boxes and below
-      // the bottom ones, and the camera only knows about boxes, so it leaves that much more room.
-      const boxes = Object.values(layout.layout.nodes);
+      // Keep clear of the dock along the bottom. Routed arrows (a journey with branches, or an area map laid out in one
+      // pass) can run outside the boxes, and the camera only knows about boxes, so it leaves that much more room on each
+      // side. Both are in the map's own coordinates: a journey's boxes, or an area map's area outlines.
+      const extent = layout.layout.flat ? Object.values(layout.layout.nodes) : Object.values(layout.layout.areas);
       const points = Object.values(layout.layout.routes ?? {}).flatMap((r) => r.points);
-      const over = Math.max(0, Math.min(0, ...boxes.map((b) => b.y)) - Math.min(0, ...points.map((q) => q[1])));
-      const under = Math.max(0, Math.max(0, ...points.map((q) => q[1])) - Math.max(0, ...boxes.map((b) => b.y + b.h)) + (points.length ? 16 : 0));
+      const ys = points.map((q) => q[1]);
+      const xs = points.map((q) => q[0]);
+      const top = Math.min(...extent.map((b) => b.y));
+      const bottom = Math.max(...extent.map((b) => b.y + b.h));
+      const over = points.length ? Math.max(0, top - Math.min(...ys)) : 0;
+      const under = points.length ? Math.max(0, Math.max(...ys) - bottom) + 16 : 0;
+      const besideLeft = points.length ? Math.max(0, Math.min(...extent.map((b) => b.x)) - Math.min(...xs)) : 0;
+      const besideRight = points.length ? Math.max(0, Math.max(...xs) - Math.max(...extent.map((b) => b.x + b.w))) : 0;
       const keyRoom = layout.layout.branches?.length ? 56 : 0;
       const padding = ids.length
         ? ({ top: `${60 + keyRoom}px`, left: p.touring ? TOUR_ROOM : '60px', right: '60px', bottom: '150px' } as const)
         // top: the earlier-questions button, and on a journey with branches its key (and the stage names under it).
-        : ({ top: `${64 + over + keyRoom}px`, left: '32px', right: '32px', bottom: `${130 + under}px` } as const);
+        : ({ top: `${64 + over + keyRoom}px`, left: `${32 + besideLeft}px`, right: `${32 + besideRight}px`, bottom: `${130 + under}px` } as const);
       void rf.fitView(ids.length ? { nodes: ids.map((n) => ({ id: n })), duration, padding, maxZoom: 1.15 } : { duration, padding, maxZoom: 1.1 });
     };
     handle = requestAnimationFrame(tick);

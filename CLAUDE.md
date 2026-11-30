@@ -136,11 +136,25 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   way to where they meet. A wrapper gets no box of its own: it folds into the box it serves (like any step that hands
   on), and when it fills in or changes what it passes (the owner, a mode), that box's explanation says so and cites
   the wrapper's line, so its code opens with the box. Both are Claude's judgement, not checked.
-- **Gaps between areas** (`gapLabel` in `viewer/src/layout.ts`): the area layout tells ELK the widest label on the
+- **Choosing the layout** (`chooseLayout` and `layoutRouted` in `viewer/src/layout.ts`, `viewer/src/score.ts`,
+  `viewer/src/paths.ts`): an area map is laid out three ways and drawn with the one that scores best. The candidates:
+  `columns` (`layoutColumns`: each area's steps in columns, areas left to right, rings for loops; the arrows are
+  curves drawn between box sides afterwards) and `routed-down` / `routed-right` (`layoutRouted`: one ELK pass with the
+  areas as containers, arrows routed around boxes in straight runs, each with its own spot on its box, labels on their
+  arrows with room made for them, ways in first). `score.ts` measures each the way the map draws it (the same
+  `linkGeometry` and `placeLabels` the map uses): arrows under a box, arrows on top of each other, hidden labels,
+  labels on boxes, crossings, long detours, and how much the map shrinks to fit a laptop's map area (1400×620); lower
+  wins, ties go to the earlier candidate. All code, no model: the same map always gets the same layout, in ~70 ms
+  (median; ~0.7 s for the biggest). With answer additions, the choice is made on the map as first drawn and the
+  additions are fitted onto it (Layers), so it never changes. Routed points are cleaned up: ends snapped onto their
+  box's side, steps under 10 px lined up, sub-pixel differences treated as straight (`cornered` would draw them as
+  turns). Journeys and timelines lay themselves out as before. `layout.chosen` says which won and how each scored.
+- **Gaps between areas** (`gapLabel` in `viewer/src/layout.ts`; the columns layout): the area layout tells ELK the widest label on the
   arrows between each pair of areas, so a gap with a long label widens to fit it (with a margin each side) and the rest
   stay at 120px. ELK counts a label only when it has text, and leaves 120px on both sides of it, hence the arithmetic.
 - **Loops** (`loopsBack` and `loopCycle` in `viewer/src/layout.ts`): an arrow that goes back to an earlier step (by
-  `timeColumns`: to a box that comes no later than its own) closes a loop. On area maps it is drawn as a round, dotted
+  `timeColumns`: to a box that comes no later than its own) closes a loop. It is always dotted. On a routed layout it
+  takes its route like any arrow; on the columns layout (`paths.ts` decides, for the map and the scorer alike) it is a round
   half-ellipse over two boxes in a row (or out to the right of two boxes in a column), not a straight arrow; with its
   ends a row and a column apart, an arc would drop behind the boxes between them, so it keeps its usual path, dotted. A loop of 3
   to 8 boxes in one or two areas is laid out as a ring instead (`ringsOf`: its boxes in facing columns either side of
@@ -163,6 +177,8 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   can pass under a box but never across its words.
 - **Layers** (viewer): what each answer added (`answer.added`) can be hidden. The layout puts the original map down
   first and fits additions around it (rows below in existing areas, new areas to the right), so known boxes never move.
+  On a routed layout the arrows it had keep their routes (moved down with their areas when both ends moved alike;
+  otherwise drawn as curves), and the new arrows are curves.
 - **Channel** (`channel.ts`, `bridge.ts`; `illume channel`): illuminate as a Claude Code channel, an MCP server over
   stdio that runs the local server with a bridge `Agent`, so the user's own Claude Code session does the model work. A
   request goes to a tool call that is waiting (`illuminate_map` and `illuminate_submit` wait for what comes next, so a
