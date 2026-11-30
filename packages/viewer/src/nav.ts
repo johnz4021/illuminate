@@ -16,7 +16,9 @@ export function usePath(): string {
     const onClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const a = (e.target as Element | null)?.closest?.('a[href]');
-      if (!(a instanceof HTMLAnchorElement) || a.target || a.origin !== location.origin) return;
+      // Only plain links to another page of the app: a download (an exported picture's `blob:` link has this page's
+      // origin too) or anything not over http(s) is left to the browser.
+      if (!(a instanceof HTMLAnchorElement) || a.target || a.hasAttribute('download') || a.protocol !== location.protocol || a.origin !== location.origin) return;
       e.preventDefault();
       navigate(`${a.pathname}${a.search}`);
     };

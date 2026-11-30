@@ -8,15 +8,16 @@ import { versionsOf, type Version } from './views';
 /** `version`: the version on show on the page (Before / After, or a proposal's), offered first. */
 type Props = { mapId: string; map: CodeMap; report: CheckReport | null; added: readonly string[]; version: Version | null };
 
-/** Hand the browser a file to save. */
+/**
+ * Hand the browser a file to save. The link is never put on the page: a click on a link in the page goes through the
+ * app's own link handling (nav.ts), which must not treat a download as moving to another page.
+ */
 function save(name: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
-  document.body.append(a);
   a.click();
-  a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 

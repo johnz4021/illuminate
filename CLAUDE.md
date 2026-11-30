@@ -128,7 +128,9 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   through `markdown.tsx`: a small subset, built as React elements, never HTML strings; links open only for http(s).
   Step boxes are `NODE_W`×`NODE_H` in `layout.ts`, which must match `.step` in `styles.css`.
 - **Viewer navigation** (`viewer/src/nav.ts`): moving between maps and home is in-page (`history.pushState`), and
-  in-app `<a href>` clicks are taken over, so the page never reloads.
+  in-app `<a href>` clicks are taken over, so the page never reloads. A download (`download` attribute, or a `blob:`
+  link, which has the page's origin too) is left to the browser, and the export's download link is never put on the
+  page: taken over, it sent Export to the home page.
 - **Arrow label words** (the `label` rule in `MAP_RULES`): an arrow reads as a sentence, "<from box> <label> <to box>",
   so a label says who does the next step when it isn't the box the arrow leaves ("then Alice claims", not "claims with
   secret" after a box about Bob).
