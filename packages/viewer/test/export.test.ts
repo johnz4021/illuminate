@@ -68,3 +68,38 @@ describe('exporting a map as an SVG', () => {
     expect(wrapWords('Every claim checked against the code before it is shown', 20, 2)).toEqual(['Every claim checked', 'against the code…']);
   });
 });
+
+describe('exporting a journey', () => {
+  const journey = (() => {
+    const raw = JSON.parse(readFileSync(fileURLToPath(new URL('../../core/test/fixtures/care-app.journey.json', import.meta.url)), 'utf8'));
+    const r = parseMap(raw.map ?? raw);
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    return r.map;
+  })();
+
+  it('draws a choice as a diamond, an action as a pill and a screen as a card, without code', async () => {
+    // One screen made a choice, so all three shapes are there.
+    const screen = journey.nodes.find((x) => x.kind === 'screen')!;
+    const r = parseMap({ ...journey, nodes: journey.nodes.map((n) => (n.id === screen.id ? { ...n, kind: 'choice' } : n)) });
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    const svg = await exportSvg(r.map, ok(r.map), new Set(), { theme: 'light' });
+    expect(svg).toMatch(new RegExp(`<polygon data-box="${screen.id}"`));
+    for (const n of journey.nodes.filter((x) => x.kind === 'action')) {
+      const rect = new RegExp(`<rect data-box="${n.id}"[^>]*height="([\\d.]+)" rx="([\\d.]+)"`).exec(svg);
+      expect(Number(rect![2])).toBeCloseTo(Number(rect![1]) / 2, 0);
+    }
+    // No code chips on a journey: the page shows the code only when a box is selected.
+    expect(svg).not.toContain(`font-family="ui-monospace`);
+  });
+
+  it('names each stage over its first box, and colours each way through with a key', async () => {
+    const svg = await exportSvg(journey, ok(journey), new Set(), { theme: 'light' });
+    for (const a of journey.areas) expect(svg).toContain(`>${a.label.toUpperCase().replace(/&/g, '&amp;')}</text>`);
+    const ways = [...new Set([...journey.nodes, ...journey.edges].flatMap((x) => (x.branch ? [x.branch] : [])))];
+    expect(ways.length).toBeGreaterThan(1);
+    expect(svg).toContain('>Ways through</text>');
+    expect(svg).toContain('>Main path</text>');
+    for (const w of ways) expect(svg).toContain(`>${w.replace(/&/g, '&amp;')}</text>`);
+    expect(svg).toContain('#2f6bd3');
+  });
+});

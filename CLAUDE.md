@@ -142,8 +142,11 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   paths as the page (`layoutMap`, `linkGeometry`, `placeLabels`), as the map is (what answers added included). A
   label with no room becomes a number on its arrow, listed under the picture with the arrow's two boxes; a key says
   what dotted, red dashed, purple dashed and `?` mean when the map has them; "Add each box's explanation" lists every
-  box's `explain`. The footer says what the check proved, like the top bar ("every part is in the code", or how many
-  didn't match), and when. Nothing leaves the machine: the browser saves the file.
+  box's `explain`. Ways through keep their colours (boxes, arrows, labels, and proposals on a way dashed in its colour)
+  with a "Ways through" key. A journey keeps its look: screens as cards, actions as pills, choices as diamonds, stage
+  names over the first box of each stage, and no code. Wireframes are left out: at documentation size they shrink past
+  reading, and they are HTML. The footer says what the check proved, like the top bar ("every part is in the code", or
+  how many didn't match), and when. Nothing leaves the machine: the browser saves the file.
 - **Choosing the layout** (`chooseLayout` and `layoutRouted` in `viewer/src/layout.ts`, `viewer/src/score.ts`,
   `viewer/src/paths.ts`): an area map is laid out three ways and drawn with the one that scores best. The candidates:
   `columns` (`layoutColumns`: each area's steps in columns, areas left to right, rings for loops; the arrows are
