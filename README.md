@@ -4,7 +4,7 @@ Ask Claude Code or Codex how your code works and get a map you can point at. You
 answer as boxes and arrows in your browser. A plain program then checks every box and arrow against the real code before
 you see it, so the map can't show something that isn't there.
 
-[Install](#install) it in Claude Code or Codex.
+[Install](#install) it in Claude Code or Codex, then [use it](#use-it).
 
 ![A map of what happens when a patient converts, with the missing connection marked in red](docs/images/arch.png)
 
@@ -32,13 +32,27 @@ codex plugin marketplace add johnz4021/illuminate
 codex plugin add illuminate@illuminate
 ```
 
-Then restart your agent and call illuminate with your question, in any repo:
+Then restart your agent. If something goes wrong, see [If it doesn't work](INSTALL.md#if-it-doesnt-work).
 
-- **Claude Code:** `/illuminate what happens when a user signs up?` (`/illuminate` on its own suggests what to map).
-- **Codex:** type `@`, choose illuminate, then your question.
+## Use it
 
-A map opens in your browser after about a minute. If something goes wrong, see
-[If it doesn't work](INSTALL.md#if-it-doesnt-work).
+Call illuminate by name with your question, in any repo.
+
+**Claude Code:** type `/illuminate` and your question.
+
+```
+/illuminate what happens when a user signs up?
+```
+
+`/illuminate` on its own suggests what to map in this repo.
+
+**Codex:** type `@`, choose **illuminate**, then your question.
+
+```
+@illuminate what happens when a user signs up?
+```
+
+A map opens in your browser after about a minute. Ask follow-ups on the map itself (see [On the map](#on-the-map)).
 
 ## Updating
 
@@ -54,8 +68,8 @@ turn that off.
 
 ## What you can ask
 
-Ask in plain words, or start with `/illuminate`. A map opens in your browser after about a minute. The screenshots
-below are real maps of a small demo app (a clinic's patient system).
+Each of these is a question you'd put after `/illuminate` or `@illuminate` ([Use it](#use-it)). The screenshots below
+are real maps of a small demo app (a clinic's patient system).
 
 ### 1. How something works
 
