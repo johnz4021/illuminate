@@ -1,6 +1,6 @@
-// Where questions are asked: in the map's own box, or (Codex) in the agent's chat beside the page.
+// Where questions are asked: in the map's own box, or (Codex) in the unpaired chat.
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_AGENT, answersOnPage, asksInChat, chatHint, needsPage, selectionReport } from '../src/asking';
+import { DEFAULT_AGENT, answersOnPage, asksInChat, chatHint, needsPage, selectionReport, updatedAgent } from '../src/asking';
 import { emptySel, type FixState } from '../src/state';
 import type { Answer } from '../src/types';
 
@@ -12,8 +12,14 @@ describe('asking about the map', () => {
     expect(asksInChat(codex)).toBe(true);
   });
 
+  it('keeps a live pairing when an earlier page load arrives late', () => {
+    const paired = { name: 'Codex', asks: 'page' as const };
+    expect(updatedAgent(codex, paired)).toEqual(paired);
+    expect(updatedAgent(paired, codex)).toEqual(paired);
+  });
+
   it('points to the chat, and says what the agent will see', () => {
-    expect(chatHint(codex, 0, null)).toEqual({ title: 'Ask in the Codex chat beside this page', detail: 'Codex will see what you select here.' });
+    expect(chatHint(codex, 0, null)).toEqual({ title: 'Ask in the Codex chat', detail: 'Codex will see what you select here.' });
     expect(chatHint(codex, 2, null).detail).toBe('Codex will see what you selected here.');
     expect(chatHint(codex, 0, 'The announcement').detail).toBe('Codex will know you\'re on the step “The announcement”.');
   });
@@ -21,6 +27,7 @@ describe('asking about the map', () => {
   it('reports the selection only when questions are asked in the chat', () => {
     const sel = { ...emptySel(), nodes: ['s4'] };
     expect(selectionReport(DEFAULT_AGENT, sel, null)).toBeNull();
+    expect(selectionReport({ ...codex, asks: 'page' }, sel, 'Step')).toEqual({ selection: sel, step: 'Step' });
     expect(selectionReport(codex, sel, 'Step')).toEqual({ selection: sel, step: 'Step' });
   });
 });

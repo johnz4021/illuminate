@@ -158,6 +158,7 @@ export async function answer(o: AnswerOptions): Promise<{ answer: Answer; map: C
         resume: null,
         model: o.model,
         maxTurns: 3,
+        onProgress: o.onProgress,
         signal: o.signal,
       });
       cost += res.cost ?? 0;

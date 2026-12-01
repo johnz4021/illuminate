@@ -1,11 +1,9 @@
 // Which coding agent is doing illuminate's model work through the channel, and what that changes. Claude Code and
-// Codex both start `illume channel` as an MCP server, but they differ in ways the person notices:
+// Codex both start `illume channel` as an MCP server, and open the map in the person's default browser:
 // - Claude Code moves a tool call that runs past two minutes to the background and wakes the session when it returns,
 //   so a listening call carries questions asked on the map into the session.
-// - Codex has no background calls, drops custom notifications, and no MCP server can start a turn there, so questions
-//   are asked in the Codex chat (beside the map, in the desktop app's built-in browser) and come in through
-//   `illuminate_ask`. Its tool calls time out (60 s by default in its docs), so nothing waits longer than `waitMs`, and
-//   tool output past about 10k tokens is cut, so long requests come in parts (`pageText` in channel.ts).
+// - Codex can queue a fresh turn for work started on the page. Without pairing it uses the chat and illuminate_ask.
+//   Each tool wait returns within 40 seconds and long requests come in parts.
 // Codex's MCP client names itself "codex-mcp-client" in the initialize request (openai/codex, `codex-rs`).
 import type { PageAgent } from './server';
 
@@ -51,7 +49,7 @@ export const CODEX: AgentHost = {
   page: { name: 'Codex', asks: 'chat' },
   claimed: 'Codex is working on this in the Codex chat',
   waiting: 'Waiting for Codex to pick this up',
-  // Codex can't be woken from the page, so this is said as soon as it's clear nobody has it.
+  // Fallback when the connection has no paired queue.
   notPickedUp: 'Codex can\'t see work started on this page. In the Codex chat, say "carry on with illuminate", and it will pick this up.',
   neverPickedUp: 'Codex never picked this up, so nothing was answered. Ask in the Codex chat instead.',
   nudgeMs: 1_500,

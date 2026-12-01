@@ -22,14 +22,15 @@ import { createStore, type MapMeta, type SavedFix, type StoredMap } from './stor
 export type JobKind = 'make' | 'ask';
 /**
  * Who does the model work, as the page shows it: `name` in "… is working", and where questions are asked. `page`: in
- * the map's own question box. `chat`: in the agent's chat beside the page (Codex), which then asks illuminate.
+ * the map's own question box. `chat`: in the unpaired Codex chat, which then asks illuminate.
  */
 export type PageAgent = { name: string; asks: 'page' | 'chat' };
 /** What a map page last reported: what is selected on it, and the walkthrough stop on screen. */
 export type PageSelection = { selection: Selection; step: string | null; at: number };
 export type JobState = { kind: JobKind; question: string; progress: string[] };
 export type ServerEvent =
-  | { type: 'job'; mapId: string; job: JobKind; status: 'started' | 'done' | 'failed'; question: string; error?: string }
+  | { type: 'agent'; agent: PageAgent }
+  | { type: 'job'; mapId: string; job: JobKind; status: 'started' | 'done' | 'failed'; question: string; error?: string; fromChat?: boolean }
   | { type: 'progress'; mapId: string; job: JobKind; kind: string; text: string }
   | { type: 'map'; mapId: string; meta: MapMeta; map: CodeMap; report: CheckReport }
   | { type: 'answer'; mapId: string; answer: Answer }
@@ -64,6 +65,7 @@ export type IlluminateServer = {
   port: number;
   token: string;
   pageUrl(mapId?: string): string;
+  setPageAgent(agent: PageAgent): void;
   startMap(question: string): string;
   /**
    * A question asked in the agent's chat about a map open in the browser: the map named, else the one whose page was
@@ -122,7 +124,8 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
   };
   const clients = new Set<WebSocket>();
   let port = 0;
-  const page: PageAgent = o.page ?? { name: 'Claude', asks: 'page' };
+  const initialPage: PageAgent = o.page ?? { name: 'Claude', asks: 'page' };
+  let page = initialPage;
   const busy = `${page.name} is still working on this map. Try again when it finishes.`;
   const selections = new Map<string, PageSelection>();
   let seen: { mapId: string; at: number } | null = null;
@@ -194,7 +197,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     return id;
   }
 
-  function startAsk(mapId: string, question: string, selection: Selection, opts: { wordsOnly?: boolean } = {}) {
+  function startAsk(mapId: string, question: string, selection: Selection, opts: { wordsOnly?: boolean; fromChat?: boolean } = {}) {
     const stored = store.get(mapId);
     if (!stored) throw new HttpError(404, 'No such map.');
     if (jobs.has(mapId)) throw new HttpError(409, busy);
@@ -226,7 +229,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
         endJob(mapId);
         if (r.answer.added.length || r.answer.screens?.length || r.answer.proposed?.length) publishMap(next);
         broadcast({ type: 'answer', mapId, answer: r.answer });
-        broadcast({ type: 'job', mapId, job: 'ask', status: 'done', question: q });
+        broadcast({ type: 'job', mapId, job: 'ask', status: 'done', question: q, fromChat: opts.fromChat });
       } catch (err) {
         endJob(mapId);
         broadcast({ type: 'job', mapId, job: 'ask', status: 'failed', question: q, error: errorText(err) });
@@ -251,7 +254,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     const picked = [...(selection.nodes ?? []), ...(selection.edges ?? []), ...(selection.absences ?? [])];
     // Like the page's own box: a walkthrough stop on screen, with nothing picked, is what the question is about.
     const q = got?.step && !picked.length && question.trim() ? askAboutStep(got.step, question.trim()) : question;
-    startAsk(mapId, q, selection);
+    startAsk(mapId, q, selection, { fromChat: true });
     return { mapId, question: q.trim(), selected: picked.map(name) };
   }
 
@@ -506,6 +509,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
       if (closing) return ws.close(STOPPED_CLOSE_CODE, 'illuminate stopped');
       if (onMap && /^[a-z0-9-]{1,80}$/.test(onMap) && store.get(onMap)) sawPage(onMap);
       clients.add(ws);
+      if (page !== initialPage) ws.send(JSON.stringify({ type: 'agent', agent: page }));
       visited = true;
       armIdle();
       ws.on('close', () => {
@@ -515,8 +519,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     });
   });
 
-  // A port that is taken moves on to the next few (so the page's address, and a browser's permission for it, stays
-  // as steady as it can), then to any free one.
+  // Try the next few ports when the preferred one is taken, then any free port.
   await new Promise<void>((resolve, reject) => {
     let tries = 0;
     const onError = (err: NodeJS.ErrnoException) => {
@@ -562,6 +565,10 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     port,
     token,
     pageUrl: (mapId?: string) => `${url}/${mapId ? `m/${mapId}` : ''}?t=${token}`,
+    setPageAgent(agent) {
+      page = agent;
+      broadcast({ type: 'agent', agent });
+    },
     startMap,
     askFromChat,
     lastSeen: () => seen,

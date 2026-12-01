@@ -1,6 +1,5 @@
-// An answer as Codex posts it in its chat. In Codex the person asks in the chat beside the map, so the reply belongs
-// there too, not in a column on the page. The answer still goes through illuminate first: its references and its notes
-// on lines of code are checked, and the map lights up what it is about. What Codex gets back to post is the checked
+// An answer to a question from the Codex chat. The references and notes on lines of code are checked,
+// and the map lights up what the answer is about. Codex gets the checked
 // answer, with the code its notes point at read again now (`codeForNotes`), as Markdown code blocks with line numbers.
 // Codex is told to post it unchanged; that is an instruction, not something illuminate can enforce.
 import * as path from 'node:path';

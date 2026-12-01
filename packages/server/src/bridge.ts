@@ -32,7 +32,8 @@ export type SubmitResult = { ok: true } | { ok: false; problems: string[] };
 export type Bridge = {
   agent: Agent;
   /** The oldest request Claude hasn't been handed yet, or else the oldest still waiting for output. Marks it handed. */
-  next(): BridgeRequest | null;
+  next(id?: string): BridgeRequest | null;
+  unclaimed(id: string): boolean;
   /** The next request to hand over: now if one is waiting, else the next one made, or null when `signal` aborts. */
   waitForNext(signal: AbortSignal): Promise<BridgeRequest | null>;
   submit(id: string, output: unknown): SubmitResult;
@@ -119,8 +120,8 @@ export function createBridge(o: {
     e.timers = [];
   }
 
-  const take = (): Entry | null => {
-    const e = entries.find((x) => !x.handed) ?? null;
+  const take = (id?: string): Entry | null => {
+    const e = entries.find((x) => !x.handed && (!id || x.id === id)) ?? null;
     if (e) {
       e.handed = true;
       e.claimed();
@@ -130,8 +131,11 @@ export function createBridge(o: {
 
   return {
     agent,
-    next() {
-      const e = take() ?? entries[0] ?? null;
+    unclaimed(id) {
+      return entries.some((e) => e.id === id && !e.handed);
+    },
+    next(id) {
+      const e = take(id) ?? (id ? null : entries[0]) ?? null;
       return e ? view(e) : null;
     },
     waitForNext(signal) {

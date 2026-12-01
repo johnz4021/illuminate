@@ -1,17 +1,20 @@
-// Where a question about the map is asked. With Claude Code (and the CLI) it is the map's own question box. In Codex
-// the person asks in the Codex chat beside this page, so the box says so, and the page tells illuminate what is
-// selected (and the walkthrough stop on screen) for the question to be about.
+// Page questions include their selection directly. Codex also uses the reported selection for chat questions.
 import type { FixState, Sel } from './state';
 import type { Answer, PageAgent } from './types';
 
 export const DEFAULT_AGENT: PageAgent = { name: 'Claude', asks: 'page' };
+
+/** Pairing lasts for this connection. An HTTP response sent before pairing can arrive after the socket update. */
+export function updatedAgent(current: PageAgent, incoming?: PageAgent): PageAgent {
+  return current.name === 'Codex' && current.asks === 'page' ? current : incoming ?? current;
+}
 
 export const asksInChat = (agent: PageAgent): boolean => agent.asks === 'chat';
 
 /** What the question box says in place of taking a question, when questions are asked in the agent's chat. */
 export function chatHint(agent: PageAgent, selected: number, step: string | null): { title: string; detail: string } {
   return {
-    title: `Ask in the ${agent.name} chat beside this page`,
+    title: `Ask in the ${agent.name} chat`,
     detail: selected
       ? `${agent.name} will see what you selected here.`
       : step
@@ -20,9 +23,9 @@ export function chatHint(agent: PageAgent, selected: number, step: string | null
   };
 }
 
-/** What the page tells illuminate about itself, or null when there's no need (questions are typed on the page). */
+/** What the page tells illuminate about itself, or null for hosts that take questions only on the page. */
 export function selectionReport(agent: PageAgent, selection: Sel, step: string | null): { selection: Sel; step: string | null } | null {
-  return asksInChat(agent) ? { selection, step } : null;
+  return agent.name === 'Codex' || asksInChat(agent) ? { selection, step } : null;
 }
 
 /**
