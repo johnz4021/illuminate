@@ -77,12 +77,15 @@ start. It runs on Node (20.19 or later, started with `npx`), so check that befor
    If it is older, tell them to run `claude update` in a terminal, then quit and reopen Claude Code and ask again. Don't
    run the update yourself: it replaces the program this session is running in.
 5. If both are new enough, the first start most likely took too long: Claude Code starts illuminate with `npx`, which
-   downloads it the first time, and gives up if that's slow. Download it and see whether it starts by running
-   `npx -y @johnz4021/illuminate@0.5.17 channel </dev/null` (it starts and exits straight away; allow it a few
+   downloads it the first time, and gives up after 30 seconds. Download it and see whether it starts by running
+   `npx -y @johnz4021/illuminate@0.5.18 channel </dev/null` (it starts and exits straight away; allow it a few
    minutes). If that exits without an error, tell them to run `/mcp`, choose plugin:illuminate:illuminate and
-   Reconnect, then ask their question again. If it prints an error, tell them the error in plain words; for one about
-   a missing `@oxc-parser/binding-…`, offer to delete `~/.npm/_npx` and run the command again. Don't install anything
-   else.
+   Reconnect, then ask their question again. When Claude Code gives up on a slow first start it stops `npx` partway,
+   which can leave a half-downloaded copy that `npx` then reuses. So if the error comes from a file inside an `_npx`
+   folder (a module that can't be found, such as `@oxc-parser/binding-…`, a file that "extends beyond end of file",
+   one that isn't a valid binary, or "Unexpected end"), delete just the `_npx/<id>` folder named in the error's path
+   (it holds only npx's downloaded copy of illuminate, nothing of theirs), run the command again, and say in a
+   sentence that you did. Tell them any other error in plain words. Don't install anything else.
 
 **Outside Claude Code**, run the CLI from the repo root (or pass `--repo`). It needs `ANTHROPIC_API_KEY`:
 

@@ -71,10 +71,14 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   `npx -y @johnz4021/illuminate@<version> channel`), listed by `.claude-plugin/marketplace.json` at the repo root.
   Codex reads the same marketplace and installs `plugin/` from `plugin/.codex-plugin/plugin.json` (`codex plugin
   marketplace add johnz4021/illuminate`, then `codex plugin add illuminate@illuminate`).
-- Publishing: `npm run release` builds `release/` (server, core and facts bundled by esbuild into one file, plus the
-  built viewer; third-party packages stay pinned dependencies, except the Agent SDK, an optional peer: it brings a ~250 MB Claude
-  Code binary only the standalone CLI uses, and downloading it made the plugin's first `npx` start too slow for Claude
-  Code to wait for, so `sdkAgent` loads it on first use). Bump `release/package.json`, then each plugin the release
+- Publishing: `npm run release` builds `release/`: server, core and facts bundled by esbuild into one file, with the
+  plain-JavaScript dependencies bundled in too (their licences in `THIRD_PARTY_LICENSES`), plus the built viewer
+  without source maps. Claude Code stops a plugin's server that hasn't started within 30 s, and stopping `npx`
+  mid-install leaves a half-written copy it then reuses, so the first download is kept small (~3 MB): only the oxc
+  parsers stay dependencies (pinned; npm picks their per-platform native build), the Python and Go grammars are copied
+  in as just the four tree-sitter files used (`dist/tree-sitter`, the runtime as `.cjs`; `initTreeSitter` looks there
+  first), and the Agent SDK is an optional peer (a ~250 MB Claude Code binary only the standalone CLI uses;
+  `sdkAgent` loads it on first use). Bump `release/package.json`, then each plugin the release
   is for, on its own: Claude Code's is `plugin/.claude-plugin/plugin.json` (its version and its inline `npx` args), plus
   the `npx` command in INSTALL.md's "If it doesn't work" and the skill's troubleshooting step 5; Codex's is
   `plugin/.codex-plugin/plugin.json` (its version) and the `npx` args in `plugin/.codex-mcp.json` (Codex rejects an

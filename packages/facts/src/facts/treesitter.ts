@@ -10,6 +10,7 @@
 import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { CallFact, EntryFact, FileFacts, RouteFact, SymbolFact, SymbolKind, WriteSite } from '../contracts/facts';
 import { hashText, squash } from './hash';
 import { routeFact } from './routes';
@@ -33,9 +34,13 @@ let loading: Promise<void> | null = null;
 export function initTreeSitter(): Promise<void> {
   return (loading ??= (async () => {
     const require = createRequire(import.meta.url);
-    const main = require.resolve('@vscode/tree-sitter-wasm');
-    const dir = dirname(main);
-    const ts = require('@vscode/tree-sitter-wasm') as TS;
+    // The published package carries just the files used here in `tree-sitter/` beside its bundle (the whole package
+    // has a grammar for every language, ~26 MB to download); a checkout uses the package.
+    const shipped = fileURLToPath(new URL('./tree-sitter/', import.meta.url));
+    // (as `.cjs` there: the published package is ESM, and this file must load as CommonJS to find its .wasm).
+    const own = fs.existsSync(join(shipped, 'tree-sitter.cjs'));
+    const dir = own ? shipped : dirname(require.resolve('@vscode/tree-sitter-wasm'));
+    const ts = require(join(dir, own ? 'tree-sitter.cjs' : 'tree-sitter.js')) as TS;
     await ts.Parser.init({ locateFile: (file: string) => join(dir, file) });
     const out: Partial<Record<TreeSitterLang, Parser>> = {};
     for (const [lang, file] of [['python', 'tree-sitter-python.wasm'], ['go', 'tree-sitter-go.wasm']] as const) {

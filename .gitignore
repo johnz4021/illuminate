@@ -10,6 +10,7 @@ coverage/
 /release/viewer/
 /release/README.md
 /release/LICENSE
+/release/THIRD_PARTY_LICENSES
 *.tgz
 
 # Private notes: customer interviews and saved AI chat transcripts stay on this machine.

@@ -51,15 +51,17 @@ There's no API key to set up: illuminate uses the agent's own session and sign-i
   Code waits. Download it once yourself in a terminal (it starts, then exits straight away):
 
   ```
-  npx -y @johnz4021/illuminate@0.5.17 channel </dev/null
+  npx -y @johnz4021/illuminate@0.5.18 channel </dev/null
   ```
 
   Then, in Claude Code, run `/mcp`, choose **plugin:illuminate:illuminate** and **Reconnect** (or restart Claude Code).
-  It starts quickly from then on. If that command prints an error instead, that error is the real problem: please
-  [open an issue](https://github.com/johnz4021/illuminate/issues) with it. An error about a missing
-  `@oxc-parser/binding-…` usually means npm's cache is damaged: delete `~/.npm/_npx` and run the command again.
-  Versions before 0.5.10 downloaded about 170 MB the first time, so this happened much more often; update as the
-  README says.
+  It starts quickly from then on. If that command prints an error from a file inside an `_npx` folder (a missing
+  `@oxc-parser/binding-…`, or a file that "extends beyond end of file"), the first download was cut off when Claude
+  Code stopped waiting, and `npx` kept the half-written copy: delete the `_npx/<id>` folder named in the error and
+  run the command again. Any other error is the real problem: please
+  [open an issue](https://github.com/johnz4021/illuminate/issues) with it. Since 0.5.18 the first download is about
+  3 MB (0.5.10 to 0.5.17 fetched over 100 packages, about 50 MB; earlier versions about 170 MB), so this should be
+  rare; update as the README says.
 
 ### In Codex
 

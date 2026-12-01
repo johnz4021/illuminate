@@ -1,6 +1,6 @@
 {
   "name": "@johnz4021/illuminate",
-  "version": "0.5.17",
+  "version": "0.5.18",
   "description": "Checked, interactive maps of how your code works, drawn by your own Claude Code session.",
   "license": "MIT",
   "type": "module",
@@ -24,22 +24,15 @@
     "dist",
     "viewer",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_LICENSES"
   ],
   "engines": {
     "node": ">=20.19"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "@vscode/tree-sitter-wasm": "0.3.1",
-    "es-module-lexer": "1.7.0",
-    "get-tsconfig": "4.14.3",
     "oxc-parser": "0.153.0",
-    "oxc-resolver": "11.24.2",
-    "picomatch": "4.0.7",
-    "ws": "8.22.0",
-    "yaml": "2.9.1",
-    "zod": "4.6.6"
+    "oxc-resolver": "11.24.2"
   },
   "peerDependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.296"
