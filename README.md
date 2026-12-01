@@ -32,12 +32,13 @@ codex plugin marketplace add johnz4021/illuminate
 codex plugin add illuminate@illuminate
 ```
 
-Then restart your agent and ask how something works, in any repo:
+Then restart your agent and call illuminate with your question, in any repo:
 
-> Map what happens when a user signs up.
+- **Claude Code:** `/illuminate what happens when a user signs up?` (`/illuminate` on its own suggests what to map).
+- **Codex:** type `@`, choose illuminate, then your question.
 
-In Claude Code you can also start with `/illuminate`. A map opens in your browser after about a minute. If something
-goes wrong, see [If it doesn't work](INSTALL.md#if-it-doesnt-work).
+A map opens in your browser after about a minute. If something goes wrong, see
+[If it doesn't work](INSTALL.md#if-it-doesnt-work).
 
 ## Updating
 

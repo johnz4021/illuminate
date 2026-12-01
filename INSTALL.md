@@ -17,8 +17,9 @@ There's no API key to set up: illuminate uses the agent's own session and sign-i
    (Inside Claude Code, the same is `/plugin marketplace add johnz4021/illuminate`, then
    `/plugin install illuminate@illuminate`.)
 3. Run `claude plugin list` and check illuminate is there and enabled.
-4. Tell them to restart Claude Code, and suggest a first question about the repo they're in, such as "What happens
-   when a user signs up?" (or `/illuminate`, which suggests some). A map opens in their browser after about a minute.
+4. Tell them to restart Claude Code, then call illuminate with `/illuminate` and a question about the repo they're in
+   (suggest one, such as `/illuminate what happens when a user signs up?`; `/illuminate` on its own suggests some).
+   A map opens in their browser after about a minute.
 5. Mention that Claude Code can keep illuminate up to date by itself: `/plugin`, then **Marketplaces**,
    **illuminate**, **Enable auto-update**.
 
@@ -32,8 +33,8 @@ There's no API key to set up: illuminate uses the agent's own session and sign-i
 4. Run `codex help queue`, and on macOS also
    `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex help queue`. If neither works, tell them they'll
    ask about a map in the Codex chat rather than on the map itself.
-5. Tell them to restart Codex, and suggest a first question about the repo they're in, starting with "Map", such as
-   "Map what happens when a user signs up." A map opens in their browser after about a minute.
+5. Tell them to restart Codex, then type `@`, choose illuminate, and ask a question about the repo they're in (suggest
+   one, such as "What happens when a user signs up?"). A map opens in their browser after about a minute.
 
 ## If it doesn't work
 
