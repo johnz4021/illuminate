@@ -1,7 +1,7 @@
 // The start page: maps already made in this repo, and a box to ask a new question.
 import { useEffect, useState } from 'react';
 import { api, connect, pageUrl } from './api';
-import { DEFAULT_AGENT, asksInChat } from './asking';
+import { DEFAULT_AGENT, asksInChat, updatedAgent } from './asking';
 import { navigate } from './nav';
 import { StopButton } from './stop';
 import type { MapMeta } from './types';
@@ -16,9 +16,9 @@ export function Home({ onStopped }: { onStopped: () => void }) {
   const [agent, setAgent] = useState(DEFAULT_AGENT);
 
   // Stay connected while this page is open: it keeps illuminate running, and hears when it stops.
-  useEffect(() => connect(() => {}, () => {}, onStopped), [onStopped]);
+  useEffect(() => connect((event) => { if (event.type === 'agent') setAgent(event.agent); }, () => {}, onStopped), [onStopped]);
   useEffect(() => {
-    api.list().then((r) => { setRepo(r.repo); setMaps(r.maps); setMaking(r.making); if (r.agent) setAgent(r.agent); }, (e: Error) => setError(e.message));
+    api.list().then((r) => { setRepo(r.repo); setMaps(r.maps); setMaking(r.making); setAgent((current) => updatedAgent(current, r.agent)); }, (e: Error) => setError(e.message));
   }, []);
 
   const submit = async () => {
@@ -40,7 +40,7 @@ export function Home({ onStopped }: { onStopped: () => void }) {
       <p className="muted lede">Every box and arrow is checked against the code.</p>
       {asksInChat(agent) ? (
         // The agent can't be woken from the page, so a new map is asked for in its chat.
-        <p className="home-ask chat-hint"><strong>Ask for a new map in the {agent.name} chat beside this page</strong> <span className="muted">for example: “Map what happens when a user signs up.”</span></p>
+        <p className="home-ask chat-hint"><strong>Ask for a new map in the {agent.name} chat</strong> <span className="muted">for example: “Map what happens when a user signs up.”</span></p>
       ) : (
         <form className="home-ask" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           <input id="question" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="What happens when a user signs up?" aria-label="Your question" autoFocus />

@@ -1,5 +1,7 @@
 // illuminate as a Claude Code channel, driven the way Claude Code drives it: an MCP client calls the tools, and the
 // test plays Claude by submitting output. No model is called.
+import { once } from 'node:events';
+import WebSocket from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { writeFileSync } from 'node:fs';
@@ -322,6 +324,7 @@ describe('the channel in Codex', () => {
   let client: Client;
   let channel: ReturnType<typeof createChannel>;
   const opened: string[] = [];
+  const queued: { thread: string; ticket: string }[] = [];
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
     return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
@@ -332,7 +335,9 @@ describe('the channel in Codex', () => {
   beforeAll(async () => {
     root = copyCareApp();
     // Parts kept small, so the map's request comes in several.
-    channel = createChannel({ root: '/', port: 0, open: (u) => opened.push(u), partChars: 6000, checkUpdate: async () => null });
+    channel = createChannel({ root: '/', port: 0,
+      queue: { findCommand: async () => 'fake', send: async (_command, thread, ticket) => { queued.push({ thread, ticket }); } },
+      open: (u) => opened.push(u), partChars: 6000, checkUpdate: async () => null });
     client = new Client({ name: CODEX_CLIENT, version: '0' });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([channel.mcp.connect(b), client.connect(a)]);
@@ -354,12 +359,13 @@ describe('the channel in Codex', () => {
     expect(CODEX.waitMs).toBeLessThanOrEqual(45_000);
   });
 
-  it('makes a map without opening a browser, its request in parts, and says to open the link beside the chat', async () => {
+  it('opens the map in the browser, gives a fallback link and splits long requests', async () => {
     const first = await call('illuminate_map', { question: 'What happens when a patient converts?', repo: root });
-    expect(opened).toEqual([]);
-    mapUrl = /Give the person this link: (\S+)/.exec(first.text)?.[1] ?? '';
+    expect(opened).toHaveLength(1);
+    mapUrl = opened[0]!;
+    expect(first.text).toContain(mapUrl);
     expect(mapUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/m\/patient-converts\?t=/);
-    expect(first.text).toContain('built-in browser');
+    expect(first.text).toContain('Ask in the Codex chat');
     const id = requestId(first.text);
     const total = Number(/part 1 of (\d+)/.exec(first.text)?.[1]);
     expect(total).toBeGreaterThan(1);
@@ -423,6 +429,38 @@ describe('the channel in Codex', () => {
     expect(next.text).toContain('from the code');
     await call('illuminate_fail', { request_id: requestId(next.text), reason: 'test' });
     await waitFor(async () => (await call('illuminate_next')).text === 'Nothing is waiting right now.');
+  });
+
+  it('pairs an open page, opens saved maps, and delivers page questions once by ticket', async () => {
+    const thread = 'bbbbbbbb-1234-4321-abcd-123456789abc';
+    const url = new URL(mapUrl);
+    const headers = { 'x-illuminate-token': url.searchParams.get('t')!, 'content-type': 'application/json' };
+    const ws = new WebSocket(`ws://${url.host}/ws${url.search}`);
+    try {
+      await once(ws, 'open');
+      const changed = once(ws, 'message');
+      const paired = await call('illuminate_open', { repo: root, map_id: 'patient-converts', thread_id: thread });
+      expect(paired.text).toContain('Ask questions on the map');
+      expect(opened).toEqual([mapUrl, mapUrl]);
+      expect(JSON.parse(String((await changed)[0]))).toEqual({ type: 'agent', agent: { name: 'Codex', asks: 'page' } });
+      const api = url.origin + '/api/maps/patient-converts';
+      const readMap = async () => (await fetch(api, { headers })).json() as Promise<{ agent: { asks: string }; answers: { concept: string }[] }>;
+      expect((await readMap()).agent.asks).toBe('page');
+      const question = 'What starts the conversion?';
+      expect((await fetch(api + '/ask', { method: 'POST', headers, body: JSON.stringify({ question }) })).status).toBe(202);
+      const { ticket } = await waitFor(() => queued[0]);
+      expect(queued).toEqual([{ thread, ticket }]);
+      expect((await call('illuminate_next', { ticket: 'another-session/r1' })).text).toContain('already been handled or expired');
+      const work = await call('illuminate_next', { ticket });
+      expect(work.text).toContain(question);
+      expect((await call('illuminate_next', { ticket })).text).toContain('already been handled or expired');
+      const concept = 'A patient is marked as converted.';
+      const done = await call('illuminate_submit', { request_id: requestId(work.text), output: { route: 'answer', concept, refs: ['s4'] } });
+      expect(done.text).toContain('checked answer is on the map');
+      expect((await readMap()).answers.at(-1)?.concept).toBe(concept);
+    } finally {
+      ws.close();
+    }
   });
 
   it('tells the person to carry on in the chat when work started on the page has nobody to pick it up', async () => {

@@ -1,5 +1,5 @@
 // Which coding agent is doing illuminate's model work through the channel, and what that changes. Claude Code and
-// Codex both start `illume channel` as an MCP server, but they differ in ways the person notices:
+// Codex both start `illume channel` as an MCP server, and open the map in the person's default browser:
 // - Claude Code moves a tool call that runs past two minutes to the background and wakes the session when it returns,
 //   so a listening call carries questions asked on the map into the session.
 // - Codex can queue a fresh turn for work started on the page. Without pairing it uses the chat and illuminate_ask.

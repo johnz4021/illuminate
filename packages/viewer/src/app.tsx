@@ -229,7 +229,7 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
   // exists, it says how making it is going). What's selected is a bubble on the map instead (bubble.tsx), so picking a
   // box doesn't open or squeeze the panel. During the walkthrough the panel steps aside for the map, unless there is
   // an error, Claude's progress, or the person opened the conversation (peek).
-  // In Codex the reply is in its chat (with the code it points at), so the conversation beside the map only shows the
+  // In unpaired Codex the reply is in its chat (with the code it points at), so the conversation beside the map only shows the
   // answers that need the page, a fix to approve or an offer to take up, and not Codex's progress on a question.
   const onPage = useMemo(() => ({ ...s, answers: answersOnPage(s.agent, s.answers, s.fixes) }), [s]);
   const shownOnPage = s.shown !== null && onPage.answers.some((a) => a.id === s.shown);

@@ -1,17 +1,20 @@
-// Where a question about the map is asked. With Claude Code (and the CLI) it is the map's own question box. In Codex
-// the person asks in the Codex chat beside this page, so the box says so, and the page tells illuminate what is
-// selected (and the walkthrough stop on screen) for the question to be about.
+// A paired chat takes questions from the map. An unpaired chat uses the selection reported by the page.
 import type { FixState, Sel } from './state';
 import type { Answer, PageAgent } from './types';
 
 export const DEFAULT_AGENT: PageAgent = { name: 'Claude', asks: 'page' };
+
+/** Pairing lasts for this connection. An HTTP response sent before pairing can arrive after the socket update. */
+export function updatedAgent(current: PageAgent, incoming?: PageAgent): PageAgent {
+  return current.name === 'Codex' && current.asks === 'page' ? current : incoming ?? current;
+}
 
 export const asksInChat = (agent: PageAgent): boolean => agent.asks === 'chat';
 
 /** What the question box says in place of taking a question, when questions are asked in the agent's chat. */
 export function chatHint(agent: PageAgent, selected: number, step: string | null): { title: string; detail: string } {
   return {
-    title: `Ask in the ${agent.name} chat beside this page`,
+    title: `Ask in the ${agent.name} chat`,
     detail: selected
       ? `${agent.name} will see what you selected here.`
       : step

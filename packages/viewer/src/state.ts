@@ -1,6 +1,6 @@
 // Everything the map screen shows, as a pure reducer over server payloads, live events and clicks.
 import type { MapPayload } from './api';
-import { DEFAULT_AGENT } from './asking';
+import { updatedAgent, DEFAULT_AGENT } from './asking';
 import type { Answer, CheckReport, CodeMap, FixProposal, MapMeta, PageAgent, Selection, ServerEvent } from './types';
 
 export type Sel = { nodes: string[]; edges: string[]; absences: string[] };
@@ -186,7 +186,7 @@ export function reducer(s: State, a: Action): State {
         // A reopened map starts at its overview (and walkthrough), not at the last answer.
         shown: null,
         fixes: fixesFrom(p.answers, s.fixes, p.fixes ?? {}),
-        agent: p.agent ?? s.agent,
+        agent: updatedAgent(s.agent, p.agent),
       };
     }
     case 'missing':
@@ -195,6 +195,7 @@ export function reducer(s: State, a: Action): State {
       return { ...s, connected: a.value };
     case 'event': {
       const e = a.event;
+      if (e.type === 'agent') return { ...s, agent: e.agent };
       if (e.mapId !== s.mapId) return s;
       if (e.type === 'job') {
         if (e.status === 'started') return { ...s, job: { kind: e.job, question: e.question, progress: [] }, error: null, phase: e.job === 'make' ? 'making' : s.phase };
