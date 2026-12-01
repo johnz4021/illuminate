@@ -40,8 +40,8 @@ sentence or two: the map does the explaining. `illuminate_open` opens saved maps
 `illuminate_listen`): read the current chat UUID using `printenv CODEX_THREAD_ID`. If available, pass it as
 `thread_id` to `illuminate_map` or `illuminate_open`, along with the absolute project path as `repo`.
 For a new map pass the user's question. Complete the work using `illuminate_submit`. Read long requests in
-parts with `illuminate_more`. Open the returned link in the built-in browser if available.
-When questions are enabled on the map, mention Enter full view. A queued page request carries a ticket.
+parts with `illuminate_more`. illuminate opens the default browser. Give the person the link in case the tab didn’t appear.
+When paired, tell them to ask on the map. A queued page request carries a ticket.
 Call `illuminate_next` with that exact ticket and submit the result. The viewer displays the checked answer.
 If the viewer directs the person to chat instead, call `illuminate_ask` for their follow-up, including the
 current map URL when available. Follow the tool's instructions for displaying the checked reply.

@@ -4,7 +4,7 @@ Ask Claude Code how your code works and get a map you can point at. Claude reads
 boxes and arrows in your browser. A plain program then checks every box and arrow against the real code before you see
 it, so the map can't show something that isn't there.
 
-Using Codex? Support is in [preview](#codex-preview): still rough, and best in the ChatGPT desktop app.
+Using Codex? Support is in [preview](#codex-preview).
 
 ![A map of what happens when a patient converts, with the missing connection marked in red](docs/images/arch.png)
 
@@ -192,9 +192,8 @@ and fixes are still applied by illuminate only after you approve them.
 
 ## Codex (preview)
 
-illuminate also runs in Codex, as a preview: it works, but it's still rough, and it's best in the ChatGPT desktop app,
-whose built-in browser shows the map beside the chat. If you'd use it in Codex, say so (and what got in the way) on
-[the Codex issue](https://github.com/johnz4021/illuminate/issues/1): that's where it's tracked, and where it'll be announced when it's ready.
+Codex support is in preview. You can share feedback and follow progress on
+[the Codex issue](https://github.com/johnz4021/illuminate/issues/1).
 
 Your Codex session does the reading and writing, and illuminate checks every claim and draws the map, as in Claude
 Code. Install it as a plugin:
@@ -217,20 +216,16 @@ Or add only the server: `codex mcp add illuminate -- npx -y @johnz4021/illuminat
 this repo: `npm i && npm run build`, then `codex mcp add illuminate -- node "$PWD/packages/server/bin/illuminate.mjs" channel`.
 To update the plugin, refresh its marketplace with `codex plugin marketplace upgrade`; with `@latest`, restart Codex.
 
-Then ask for a map in the chat ("map what happens when a user signs up"). Codex gives you the map's link and opens it
-in the built-in browser if it can; otherwise click the link. The first time, the browser asks whether to open
-`127.0.0.1:4317`. illuminate keeps that port when it's free, so you're asked once. If 4317 is taken, it uses the next
-port and says so.
+Ask for a map in the chat, for example “Map what happens when a user signs up.” illuminate opens your default
+browser. Codex gives you the link in case the tab didn’t appear.
 
-With a queue-capable Codex CLI and the originating chat UUID, ask directly on the map. Select a box or arrow,
-type a question, and press Send. Illuminate queues a follow-up in the same loaded chat and displays the checked
-answer on the map. In the desktop built-in browser, choose **Enter full view** to give the map the workspace.
-Keep the originating chat loaded while exploring. If a question stays waiting, say “carry on with illuminate”
-in that chat. An active Codex turn can finish before the follow-up runs.
+Select a box or arrow, type your question on the map, and press Send. illuminate queues a turn in the chat that
+made the map. If Codex is busy, the question can wait until its current turn finishes. The checked answer appears
+on the map. If the page keeps waiting, say “carry on with illuminate” in the original chat.
 
-The skill reads the current UUID from `CODEX_THREAD_ID`. Illuminate checks the CLI on PATH and, on macOS,
-the CLI bundled with ChatGPT. When pairing or queue support is unavailable, select an item on the map and
-ask in the Codex chat. In the CLI or IDE, open the map link in your browser.
+Pairing uses the chat ID from `CODEX_THREAD_ID` and a Codex CLI that supports `codex queue`. On macOS,
+illuminate also checks the CLI bundled with ChatGPT. If pairing is unavailable, the page tells you to ask in
+the Codex chat. Select a step first if you want to ask about it. Codex posts the checked reply in that chat.
 
 From a built checkout, test delivery with `node scripts/test-codex-queue.mjs /path/to/codex`. It runs a local
 Codex app-server in a temporary home with a scripted model, submits a question through the viewer's HTTP

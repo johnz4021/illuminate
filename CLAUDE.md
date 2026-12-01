@@ -205,30 +205,22 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   reach the session without the channel flag. Claude Code drops a call quiet for 30 minutes even while it sends
   progress, so a listening call returns after 25 minutes and Claude starts another; five quiet ones in a row (about two
   hours) and Claude is told to stop until the person asks.
-  Only when nothing is listening is a request pushed as a channel message and fetched with `illuminate_next`. Output is
+  In Claude Code, only when nothing is listening is a request pushed as a channel message and fetched with `illuminate_next`. Output is
   validated with the zod schema behind each output schema (`validatorFor` in `schemas.ts`) and problems go back to
   Claude. The session's own tools are used, so read-only and the secret guard are instructions there, not enforced.
   A session started without `--dangerously-load-development-channels` drops that push without telling anyone, so a
   request nobody picks up says so on the map after 30 s and fails after 5 min (`NOT_PICKED_UP`, `NEVER_PICKED_UP`).
-- **Codex** (`host.ts`; the client names itself `codex-mcp-client` in `initialize`, read with `getClientVersion()`):
-  the same channel, with what differs decided per call. Codex can't background a call or be woken, so there is no
-  `illuminate_listen` (not listed); a question about an open map is asked in the Codex chat and comes in through
-  `illuminate_ask`, which takes the map from the page's URL (else the page that reported last, `lastSeen`), adds what
-  is selected there and starts the same `startAsk` as the map's own box (`askFromChat` in `server.ts`). The reply
-  belongs in the Codex chat: once the answer is checked and lit on the map, Codex gets it back to post (`chatReply` in
-  `reply.ts`: the reply, the lines its notes point at read again now as numbered code blocks, and a word about a fix
-  waiting on the map), and the page's conversation column only shows answers with something to do there, a fix or an
-  offer (`answersOnPage` in `viewer/src/asking.ts`). The page tells
-  the server what is selected and which walkthrough stop is on screen (`PUT /api/maps/<id>/selection`, debounced,
-  memory only) and names its map on the WebSocket (`?m=`). Calls wait at most 40 s (Codex's tool timeout is 60 s by
-  default); `illuminate_next` is how Codex keeps waiting, and how work started on the page gets picked up ("carry on
-  with illuminate"). A request longer than about 28k characters comes in parts (`partsOf`, `illuminate_more`), since
-  Codex cuts tool output at about 10k tokens. No system browser: Codex is told to open the link in its built-in browser
-  (ChatGPT desktop app), and port 4317 is kept when free, then the next ones, so the browser asks once. The page gets
-  `agent: { name, asks: 'chat' }` and its question box says to ask in the Codex chat (`viewer/src/asking.ts`). Tools
-  carry annotations (`destructiveHint: false`, `openWorldHint: false`, `readOnlyHint` only where true) so Codex
-  doesn't ask before each call. One instructions text covers both agents, since it is sent before the client is known.
-  `PREVIEW_AGENT=codex npm run preview` shows the page as in Codex.
+- **Codex** (`channel.ts`, `host.ts`): Codex identifies itself as `codex-mcp-client` and opens maps in the
+  default browser. The skill passes the project path and the current chat ID from `printenv CODEX_THREAD_ID`
+  to `illuminate_map` or `illuminate_open`. With a paired chat and a CLI that supports `codex queue`, the page
+  has a question box. Between turns the bridge queues a ticket in that chat. Codex claims it with
+  `illuminate_next`, submits its work, and the checked answer appears on the map. Pairing later updates open
+  pages over their WebSockets, keeping their URLs and running jobs. A connection stays paired to one chat.
+  Without pairing, the page directs the person to the chat. `illuminate_ask` uses the map URL or the most
+  recently used map, including the selection or walkthrough step reported by the page. `chatReply` returns the
+  checked answer and cited lines for Codex to post there. Fix approvals and new-map offers stay on the page.
+  Codex has no background listening call. Tool waits return within 40 s, and requests over 28k characters
+  come in parts through `illuminate_more`. `PREVIEW_AGENT=codex npm run preview` shows the unpaired page.
 - **Proposals** (`Proposal` in `core/src/format.ts`, `asProposal` in `core/src/check.ts`): asked how something would
   change, Claude draws the code as it is and the change on top (`PROPOSAL_RULES` in `prompts.ts`). An addition is
   `pending` until the facts show its `symbol`, call, request or import, then `done` and simply confirmed; a change or
