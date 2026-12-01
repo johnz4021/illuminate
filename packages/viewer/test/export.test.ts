@@ -138,6 +138,18 @@ describe('exporting a version of the map', () => {
     expect(svg).not.toContain(`data-link="a:${care.absences[0]!.id}"`);
   });
 
+  it('says what a changed box did then in the before and does now in the after, and leaves its code line in both', async () => {
+    const described: CodeMap = { ...care, nodes: care.nodes.map((n) => (n.id === changed.id ? { ...n, before: 'Only saved the note', after: 'Saves the note and tells the team' } : n)) };
+    const before = await exportSvg(described, changeReport(), new Set(), { theme: 'light', version: { when: 'before', plan: 'both' } });
+    expect(boxGroup(before, changed.id)).toContain('>WAS</tspan> Only saved the note');
+    expect(before).not.toContain('Saves the note and tells the team');
+    const after = await exportSvg(described, changeReport(), new Set(), { theme: 'light', version: { when: 'after', plan: 'both' } });
+    expect(boxGroup(after, changed.id)).toContain('>NOW</tspan> Saves the note and tells the team');
+    const both = await exportSvg(described, changeReport(), new Set(), { theme: 'light', version: { when: 'both', plan: 'both' } });
+    expect(both).not.toContain('>NOW</tspan>');
+    expect(both).not.toContain('>WAS</tspan>');
+  });
+
   it('draws both with each change in its colour and named', async () => {
     const svg = await exportSvg(care, changeReport(), new Set(), { theme: 'light', version: { when: 'both', plan: 'both' } });
     expect(boxGroup(svg, added.id)).toContain('>Added</text>');

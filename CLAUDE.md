@@ -255,6 +255,13 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   too. The viewer draws a key on the map with a Before / After / Both switch (`ChangeKey` in `graph.tsx`): Both is
   the code now with removed parts drawn in; Before and After draw what isn't in that version as a shadow (a faint dashed outline, class `ghost`), so no box moves and the map keeps its shape. Claude is
   told to draw the unchanged steps the change plugs into, so the change reads against something.
+  A changed box may carry `before` and `after` (a few words each, written by Claude): the Before and After views show
+  them in place of its code line, and its bubble shows both, so the two views read differently even when nothing was
+  added or removed; they are shown only on a box the checker marks changed. A box that names no function is new when
+  none of its cited lines were there and none of the new ones is inside a function the commit had (`inOldCode`), so
+  new code in an old file is "added", not "changed". `since` is pinned to where the work started (`forkPoint`: the
+  commit itself when it comes before HEAD, where this branch left it for another branch, so "main" works for a pull
+  request even after main moves on).
   `npm run preview` makes a change to its copy and maps it for a question with "changed" in it.
 - **Journeys** (`JOURNEY_RULES` in `prompts.ts`, `view: 'journey'` in the format, `layoutJourney` in `viewer/src/layout.ts`,
   `JourneyNode` in `graph.tsx`): asked what a person sees or goes through, Claude draws only screens, actions and

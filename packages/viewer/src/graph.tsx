@@ -52,6 +52,8 @@ type StepData = {
   ghost: Ghost | null;
   /** In the Before or After view a changed box is marked quietly (an edge and a small badge), and says which side this is. */
   quiet: 'before' | 'after' | null;
+  /** In the Before or After view, for a box that changed: what it did then, or does now, in place of its code line. */
+  delta: string | null;
   /** The way through this box is on, in its colour (see `branchFor`); none for what the ways share. */
   branch?: Branch | null;
   /** Set on a journey map: the box is drawn as part of a user flow, with no code on it. */
@@ -233,6 +235,12 @@ function StepNode({ data }: NodeProps<StepNodeT>) {
         </div>
       )}
       <div className="step-name" title={data.name}>{data.name}</div>
+      {data.delta ? (
+        <div className="step-code step-delta" title={data.quiet === 'before' ? `At that commit: ${data.delta}` : `Now: ${data.delta}`}>
+          <span className="cmark">{data.quiet === 'before' ? 'was' : 'now'}</span>
+          <span className="step-sub">{data.delta}</span>
+        </div>
+      ) : (
       <div className="step-code" title={data.proposal?.state === 'pending' ? PROPOSAL[data.proposal.kind].title : data.confirmed ? 'Confirmed against the code' : "The checker couldn't confirm this against the code"}>
         {(data.proposal?.state === 'pending' && data.proposal.kind === 'add') || data.ghost === 'unbuilt' || data.ghost === 'other'
           ? <span className="pmark">+</span>
@@ -243,6 +251,7 @@ function StepNode({ data }: NodeProps<StepNodeT>) {
             : <span className={data.confirmed ? 'tick' : 'qmark'}>{data.confirmed ? '✓' : '?'}</span>}
         <span className="step-sub">{data.sub}</span>
       </div>
+      )}
     </div>
   );
 }
@@ -561,6 +570,7 @@ export function MapGraph(p: GraphProps) {
           changeSize: changeSize(p.report?.nodes[n.id]?.change?.diff),
           ghost: ghostOf(n.id),
           quiet: view === 'both' ? null : view,
+          delta: view !== 'both' && check?.change?.kind === 'changed' ? (view === 'before' ? n.before : n.after) ?? null : null,
           branch,
           ...(l.flat && { journey: { w: box.w, h: box.h, shape: n.kind === 'choice' ? 'choice' as const : n.kind === 'action' ? 'action' as const : 'screen' as const, outside: n.kind === 'external', stage: stageAt.get(n.id) ?? null, show: pictured.includes(n.id) ? p.report?.screens?.[n.id]?.show ?? null : null, branch } }),
           onClick: (additive) => p.onSelect('nodes', n.id, additive),

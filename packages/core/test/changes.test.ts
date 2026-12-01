@@ -114,6 +114,26 @@ describe('a map of a change', () => {
     expect(r.edges.e34!.change).toBeUndefined(); // its line was there before
   });
 
+  it('calls new code in a file that was already there new, not changed', () => {
+    const later = committedApp();
+    change(later.dir);
+    const service = join(later.dir, 'src/patients/service.ts');
+    writeFileSync(service, `${readFileSync(service, 'utf8')}\nexport function archivePatient(patientId: string) {\n  return { archived: patientId };\n}\n`);
+    const r = check(
+      changeMap('HEAD', (m) => {
+        // A new function in an old file, cited by its lines only: it wasn't there, so it is new.
+        m.nodes.push({ id: 'a1', area: m.nodes.find((n: any) => n.id === 's3').area, name: 'Archives a patient', evidence: [{ file: 'src/patients/service.ts', line: 1, text: 'return { archived: patientId }' }] });
+        // A new line inside a function that was there: that function changed.
+        const s4 = m.nodes.find((n: any) => n.id === 's4');
+        delete s4.symbol;
+        s4.evidence = [{ file: 'src/patients/service.ts', line: 6, text: "console.log('converted'" }];
+      }),
+      later.dir,
+    );
+    expect(r.nodes.a1).toMatchObject({ status: 'confirmed', change: { kind: 'added' } });
+    expect(r.nodes.s4!.change).toEqual({ kind: 'changed' });
+  });
+
   it('keeps comparing with the same commit after the change is committed', () => {
     const later = committedApp();
     change(later.dir);
@@ -156,6 +176,16 @@ describe('the map format for a change', () => {
   it('removes the arrows of a removed box with it, and keeps gaps about the code as it is', () => {
     expect(problems((m) => { m.since = 'HEAD'; m.nodes.find((n: any) => n.id === 'j1').removed = true; })).toEqual([expect.stringContaining('an arrow to or from it was removed too')]);
     expect(problems((m) => { m.since = 'HEAD'; m.nodes.find((n: any) => n.id === 's4').removed = true; m.edges.find((e: any) => e.id === 'e34').removed = true; })).toEqual([expect.stringContaining('an absence is about the code as it is')]);
+  });
+
+  it('keeps what a box did then and does now, in a few words each', () => {
+    const m = structuredClone(MAP_JSON);
+    m.since = 'HEAD';
+    Object.assign(m.nodes.find((n: any) => n.id === 's3'), { before: 'Marks the patient converted', after: 'Marks them converted and logs it' });
+    const r = parseMap(m);
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    expect(r.map.nodes.find((n) => n.id === 's3')).toMatchObject({ before: 'Marks the patient converted', after: 'Marks them converted and logs it' });
+    expect(problems((x) => { x.since = 'HEAD'; x.nodes[0].after = 'x'.repeat(61); })).toEqual([expect.stringContaining('after')]);
   });
 
   it('only takes a name git can read as a revision', () => {

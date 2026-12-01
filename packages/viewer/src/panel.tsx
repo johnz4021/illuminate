@@ -408,13 +408,19 @@ export function Selected({ mapId, map, report, ids, onClose }: { mapId: string; 
           <div className="change-head">
             <span>
               <strong>{CHANGE_SAYS[change.kind]} {since}.</strong>
-              {change.kind === 'changed' && !change.diff && ' A line it cites wasn’t there then.'}
+              {change.kind === 'changed' && !change.diff && ' Code it cites is new since then.'}
               {change.kind === 'removed' && ' It was in the code then and is gone now.'}
               {change.diff && <DiffSize diff={change.diff} />}
             </span>
             {/* The diff can be long, so it starts closed, like the code. */}
             {change.diff && <button className="link-btn small" onClick={() => setDiffShown(!diffShown)}>{diffShown ? 'Hide what changed' : 'Show what changed'}</button>}
           </div>
+          {change.kind === 'changed' && (node?.before || node?.after) && (
+            <dl className="change-delta">
+              {node.before && <div><dt>Then</dt><dd>{node.before}</dd></div>}
+              {node.after && <div><dt>Now</dt><dd>{node.after}</dd></div>}
+            </dl>
+          )}
           {change.diff && diffShown && <pre className="diff">{change.diff.map((l, i) => <span key={i} className={l.startsWith('+ ') ? 'add' : l.startsWith('- ') ? 'del' : ''}>{l}{'\n'}</span>)}</pre>}
         </div>
       )}

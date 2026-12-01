@@ -242,7 +242,7 @@ function checkNode(n: MapNode, now: Side, cmp: Compare | null, window: number): 
   const c = checkNodeAsIs(n, now.repo, now.facts, window);
   // Only what is in the code and isn't a proposal can have changed since.
   if (!cmp?.base || n.proposed || c.status !== 'confirmed') return c;
-  const change = nodeChange(n, now, cmp.base);
+  const change = nodeChange(n, c, now, cmp.base);
   return change ? { ...c, change } : c;
 }
 
@@ -287,9 +287,10 @@ function nodeStillThere(n: MapNode, now: Side, _base: Side): boolean {
 /**
  * How a box that is in the code differs from the commit the map is compared with. A box that names a function is
  * compared as that function: new if it wasn't there, changed if its signature or body differs. A box that names none
- * goes by its cited lines: new if none of their files existed, changed if a cited line wasn't there.
+ * goes by its cited lines: unchanged if they were all there, changed if some were, or if a new one is inside a function
+ * that was already there, and new otherwise (new files, a new function in an old file, new lines outside any function).
  */
-function nodeChange(n: MapNode, now: Side, base: BaseSide): ChangeCheck | null {
+function nodeChange(n: MapNode, c: ClaimCheck, now: Side, base: BaseSide): ChangeCheck | null {
   if (n.symbol) {
     const file = fileOf(n.symbol);
     const cur = symbolIn(now, n.symbol);
@@ -302,9 +303,26 @@ function nodeChange(n: MapNode, now: Side, base: BaseSide): ChangeCheck | null {
       return { kind: 'changed', ...(diff?.length && { diff }) };
     }
   }
-  if (!n.evidence.length) return null;
-  if (n.evidence.every((e) => !base.repo.has(e.file))) return { kind: 'added' };
-  return n.evidence.some((e) => !hasLine(base, e.file, e.text)) ? { kind: 'changed' } : null;
+  const fresh = n.evidence.flatMap((e, i) => (hasLine(base, e.file, e.text) ? [] : [{ file: e.file, line: c.evidence[i]?.foundAt ?? e.line }]));
+  if (!fresh.length) return null;
+  if (fresh.length < n.evidence.length) return { kind: 'changed' };
+  return fresh.some((x) => inOldCode(now, base, x.file, x.line)) ? { kind: 'changed' } : { kind: 'added' };
+}
+
+/**
+ * Whether a line that is new sits inside code that was already there: in a function the commit had. Without facts for
+ * the file (a language they don't read) there is no telling, and a new line in a file that was there counts as a change.
+ */
+function inOldCode(now: Side, base: BaseSide, file: string, line: number): boolean {
+  if (!base.repo.has(file)) return false;
+  const facts = now.facts.get(file);
+  const text = now.repo.text(file);
+  if (!facts || text === null) return true;
+  const lines = text.split('\n');
+  const at = lines.slice(0, Math.max(0, line - 1)).reduce((sum, l) => sum + l.length + 1, 0) + (lines[line - 1]?.search(/\S/) ?? 0);
+  let inner: (typeof facts.symbols)[number] | null = null;
+  for (const s of facts.symbols) if (s.span.start <= at && at < s.span.end && (!inner || s.span.end - s.span.start < inner.span.end - inner.span.start)) inner = s;
+  return !!inner && !!symbolIn(base, inner.id);
 }
 
 function checkNodeNow(n: MapNode, repo: RepoReader, facts: Facts, window: number): ClaimCheck {

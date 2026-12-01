@@ -239,7 +239,16 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
       body.push(`<text x="${r1(x + 14)}" y="${r1(ty)}" font-size="14.5" font-weight="600" fill="${nameColour}"${strike}>${esc(line)}</text>`);
       ty += 18;
     }
-    if (h >= 80) {
+    // In Before or After, a box that changed says what it did then or does now in place of its code line, as on the page.
+    const delta = change === 'changed' && marks.when !== 'both' ? (marks.when === 'before' ? n.before : n.after) ?? null : null;
+    if (h >= 80 && delta) {
+      const word = marks.when === 'before' ? 'WAS' : 'NOW';
+      const text = delta.length > 34 ? `${delta.slice(0, 33)}…` : delta;
+      const chipW = Math.min(w - 28, text.length * 6.4 + 46);
+      const cy = y + h - 30;
+      body.push(`<rect x="${r1(x + 14)}" y="${r1(cy)}" width="${r1(chipW)}" height="20" rx="10" fill="${t.chip}" stroke="${t.changed}" stroke-opacity="0.5"/>`);
+      body.push(`<text x="${r1(x + 22)}" y="${r1(cy + 14)}" font-size="11" fill="${t.ink}"><tspan font-size="9.5" font-weight="600" letter-spacing="0.4" fill="${t.changed}">${word}</tspan> ${esc(text)}</text>`);
+    } else if (h >= 80) {
       const at = n.evidence[0];
       const sub = n.symbol ? n.symbol.slice(n.symbol.indexOf('#') + 1) : at ? `${at.file.split('/').pop()}:${at.line}` : 'not in the code yet';
       const mark = (prop?.kind === 'add' && pending) || ghost === 'unbuilt' || ghost === 'other' ? '+' : change && ok ? CHANGE[change].mark : ok ? '✓' : '?';

@@ -21,6 +21,16 @@ export function resolveCommit(root: string, ref: string): string | null {
   return out && /^[0-9a-f]{40,64}$/.test(out) ? out : null;
 }
 
+/**
+ * Where the work on show started from `commit`: the commit itself when it comes before the one checked out (HEAD~1, a
+ * tag), and where this branch left it when it is another branch ("main" for a pull request), so what that branch
+ * gained since isn't shown as this work's change. The commit itself when git can't tell (a shallow clone).
+ */
+export function forkPoint(root: string, commit: string): string {
+  const out = git(root, ['merge-base', '--end-of-options', commit, 'HEAD'])?.trim();
+  return out && /^[0-9a-f]{40,64}$/.test(out) ? out : commit;
+}
+
 /** When a commit was made and its first line, for saying what a map is compared with. */
 export function commitInfo(root: string, commit: string): { date: string | null; subject: string | null } {
   const out = git(root, ['show', '-s', '--format=%cI%x00%s', '--end-of-options', commit])?.trim();

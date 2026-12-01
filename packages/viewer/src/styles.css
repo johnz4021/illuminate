@@ -494,6 +494,14 @@ body.resizing-bubble { cursor: nwse-resize; user-select: none; }
 .step.change-changed.selected { box-shadow: inset 5px 0 0 var(--changed), 0 0 0 5px var(--lamp-glow); }
 .change-added .badge-change, .change-added .cmark { color: var(--ok); }
 .change-changed .badge-change, .change-changed .cmark { color: var(--changed); }
+/* In Before / After, a changed box says what it did then or does now in place of its code line. */
+.step-delta { border-color: color-mix(in srgb, var(--changed) 45%, transparent); }
+.step-delta .cmark { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.step-delta .step-sub { font: 11.5px/1.4 var(--font); color: var(--ink); }
+.change-delta { margin: 8px 0 0; display: grid; gap: 3px; font-size: 13px; }
+.change-delta div { display: flex; gap: 8px; }
+.change-delta dt { flex: none; width: 38px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); padding-top: 1px; }
+.change-delta dd { margin: 0; }
 .change-removed .badge-change, .change-removed .cmark { color: var(--dead); }
 .change-added .badge-change { background: var(--ok-soft); }
 .change-changed .badge-change { background: var(--changed-soft); }

@@ -92,6 +92,23 @@ describe('making a map of a change', () => {
     expect(r.rounds).toBe(1);
   });
 
+  it('compares a branch with where it left the branch it merges into, not with where that branch is now', async () => {
+    const { root, first } = changedApp();
+    const trunk = git(root, 'rev-parse', '--abbrev-ref', 'HEAD');
+    git(root, 'checkout', '-q', '-b', 'the-pr');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'the change');
+    // Meanwhile the main branch moves on.
+    git(root, 'checkout', '-q', trunk);
+    writeFileSync(join(root, 'README.md'), 'moved on\n');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'elsewhere');
+    git(root, 'checkout', '-q', 'the-pr');
+    const r = await makeMap({ root, question: 'What did this PR do?', agent: scriptedAgent([() => changeMap(trunk)]) });
+    expect(r.map.since).toBe(first);
+    expect(r.report.summary).toMatchObject({ unconfirmed: 0, changes: { added: 2, changed: 2, removed: 2 } });
+  });
+
   it('sends back a starting point that is no commit', async () => {
     const { root, first } = changedApp();
     const agent = scriptedAgent([() => changeMap('the-old-branch'), () => changeMap('HEAD')]);

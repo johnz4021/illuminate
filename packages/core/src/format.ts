@@ -122,6 +122,14 @@ export const Node = z.object({
   removed: z.boolean().optional(),
   /** The way through this box is on (see `Branch`); none for what the ways share. */
   branch: Branch.optional(),
+  /**
+   * Only on a map of a change, for a box that changed: what it did at that commit and what it does now, in a few words
+   * each ("Saves the message" / "Saves it and tells the listener"), so the Before and After views read differently. It
+   * says how to describe what the checker found, not whether anything changed: it is shown only on a box the checker
+   * marks changed.
+   */
+  before: z.string().min(1).max(60).optional(),
+  after: z.string().min(1).max(60).optional(),
 });
 
 export const Edge = z.object({
