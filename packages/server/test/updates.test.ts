@@ -82,6 +82,13 @@ describe('update check', () => {
     const pinned = (args: string[]) => args.find((a) => a.startsWith('@johnz4021/illuminate@'))?.split('@').pop();
     expect(pinned(claude.mcpServers.illuminate.args)).toBe(claude.version);
     expect(pinned(codexMcp.mcpServers.illuminate.args)).toBe(codex.version);
+    // The download-it-yourself command in the troubleshooting steps is Claude Code's.
+    const text = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
+    for (const doc of ['INSTALL.md', 'plugin/skills/illuminate/SKILL.md']) {
+      const pins = [...text(doc).matchAll(/@johnz4021\/illuminate@(\d[\w.-]*)/g)].map((m) => m[1]);
+      expect(pins.length, doc).toBeGreaterThan(0);
+      expect(new Set(pins), doc).toEqual(new Set([claude.version]));
+    }
     expect(codex.name).toBe(claude.name);
     // Codex only takes a path here (an object inline makes the manifest invalid there).
     expect(codex.mcpServers).toBe('./.codex-mcp.json');

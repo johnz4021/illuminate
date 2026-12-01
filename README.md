@@ -4,142 +4,52 @@ Ask Claude Code or Codex how your code works and get a map you can point at. You
 answer as boxes and arrows in your browser. A plain program then checks every box and arrow against the real code before
 you see it, so the map can't show something that isn't there.
 
-Install it in [Claude Code](#install-in-claude-code) or [Codex](#install-in-codex).
+[Install](#install) it in Claude Code or Codex.
 
 ![A map of what happens when a patient converts, with the missing connection marked in red](docs/images/arch.png)
 
 Design: [Codemap v1 Design](https://claude.ai/artifact/55L8tokprGe61qtfpDXJ5h).
 
-## Install in Claude Code
+## Install
 
-You need Claude Code 2.1.275 or later (`claude --version`) and Node 20.19 or later (`node --version`). There is no API
-key to set up: illuminate uses your own Claude Code session and sign-in.
+You need Claude Code (2.1.275 or later) or Codex, and Node 20.19 or later. There's no API key to set up: illuminate
+uses your agent's own session and sign-in.
 
-**1. Install the plugin.** In a terminal:
+**Have your agent install it.** Paste this into Claude Code or Codex:
 
 ```
+Install illuminate for me by following https://raw.githubusercontent.com/johnz4021/illuminate/main/INSTALL.md
+```
+
+**Or install it yourself**, in a terminal:
+
+```
+# Claude Code
 claude plugin install illuminate --marketplace johnz4021/illuminate
-```
 
-Or inside Claude Code:
-
-```
-/plugin marketplace add johnz4021/illuminate
-/plugin install illuminate@illuminate
-```
-
-**2. Restart Claude Code.**
-
-**3. Ask how something works**, in any repo:
-
-> What happens when a user signs up?
-
-Or start with `/illuminate`. A map opens in your browser after about a minute.
-
-### Or have your agent install it
-
-Paste this into Claude Code:
-
-```
-Install the illuminate plugin for Claude Code for me (https://github.com/johnz4021/illuminate):
-1. Check `claude --version` is 2.1.275 or later and `node --version` is 20.19 or later. If Claude Code is older,
-   tell me to run `claude update` myself and stop. If Node is missing or older, tell me, and offer to install it
-   with what my machine already uses (nvm, fnm, volta, asdf or Homebrew); only do it if I say yes.
-2. Run `claude plugin install illuminate --marketplace johnz4021/illuminate`. If it fails because the git clone
-   timed out, run it once more with CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=300000 set.
-3. Run `claude plugin list` and check illuminate is there and enabled.
-4. Tell me to restart Claude Code, and suggest a first question to ask about this repo.
-```
-
-For Codex, see [Install in Codex](#install-in-codex).
-
-### If it doesn't work
-
-- **"Git clone timed out" while installing:** Claude Code downloads the plugin from GitHub, and a slow connection can
-  time out. Run the command again, or give it longer: `CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=300000 claude plugin install
-  illuminate --marketplace johnz4021/illuminate`.
-- **Claude doesn't make a map after the restart:** run `/mcp` in Claude Code. It shows whether the illuminate server
-  started, and its error if it didn't. The usual cause is Node: ask for a map anyway, and Claude checks Node, offers to
-  install or update it, and tells you what to restart.
-- **`/mcp` says illuminate "failed" or "Connection closed", but Node and Claude Code are new enough:** the first time
-  Claude Code starts illuminate, `npx` has to download it, and on a slow connection that can take longer than Claude
-  Code waits. Download it once yourself in a terminal (it starts, then exits straight away):
-
-  ```
-  npx -y @johnz4021/illuminate@0.5.15 channel </dev/null
-  ```
-
-  Then, in Claude Code, run `/mcp`, choose **plugin:illuminate:illuminate** and **Reconnect** (or restart Claude Code).
-  It starts quickly from then on. If that command prints an error instead, that error is the real problem: please
-  [open an issue](https://github.com/johnz4021/illuminate/issues) with it. An error about a missing
-  `@oxc-parser/binding-…` usually means npm's cache is damaged: delete `~/.npm/_npx` and run the command again.
-  Versions before 0.5.10 downloaded about 170 MB the first time, so this happened much more often; update with the
-  steps below.
-
-## Updating in Claude Code
-
-Turn on auto-update once, and Claude Code keeps illuminate current by itself: `/plugin`, then **Marketplaces**,
-**illuminate**, **Enable auto-update**. When it fetches a new version it says "Plugin updated"; restart Claude Code to
-use it.
-
-Or update by hand (or ask Claude to run these), then restart Claude Code:
-
-```
-claude plugin marketplace update illuminate
-claude plugin update illuminate@illuminate
-```
-
-When a newer version is out, illuminate mentions it with your first map, at most once a day. To find out, it asks npm
-for the latest version number of `@johnz4021/illuminate` and sends nothing else. Set `ILLUMINATE_NO_UPDATE_CHECK=1` to
-turn that off.
-
-## Install in Codex
-
-You need Node 20.19 or later (`node --version`). There is no API key to set up: illuminate uses your own Codex session
-and sign-in.
-
-**1. Install the plugin.** In a terminal:
-
-```
+# Codex
 codex plugin marketplace add johnz4021/illuminate
 codex plugin add illuminate@illuminate
 ```
 
-**2. Restart Codex.**
-
-**3. Ask how something works**, in any repo:
+Then restart your agent and ask how something works, in any repo:
 
 > Map what happens when a user signs up.
 
-A map opens in your browser after about a minute. See [How it runs in Codex](#how-it-runs-in-codex) for asking about it.
+In Claude Code you can also start with `/illuminate`. A map opens in your browser after about a minute. If something
+goes wrong, see [If it doesn't work](INSTALL.md#if-it-doesnt-work).
 
-### Or have Codex install it
+## Updating
 
-Paste this into Codex:
+- **Claude Code:** turn on auto-update once and it keeps illuminate current by itself: `/plugin`, then
+  **Marketplaces**, **illuminate**, **Enable auto-update**. When it fetches a new version it says "Plugin updated";
+  restart Claude Code to use it. Or update by hand (or ask Claude to), then restart:
+  `claude plugin marketplace update illuminate` and `claude plugin update illuminate@illuminate`.
+- **Codex:** `codex plugin marketplace upgrade`, then restart Codex.
 
-```
-Install the illuminate plugin for Codex for me (https://github.com/johnz4021/illuminate):
-1. Check `node --version` is 20.19 or later. If Node is missing or older, tell me, and offer to install it with what
-   my machine already uses (nvm, fnm, volta, asdf or Homebrew); only do it if I say yes.
-2. Run `codex plugin marketplace add johnz4021/illuminate`, then `codex plugin add illuminate@illuminate`.
-3. Run `codex plugin list` and check illuminate@illuminate shows "installed, enabled".
-4. Run `codex help queue`, and on macOS also
-   `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex help queue`. If neither works, tell me that I'll
-   ask about a map in this chat rather than on the map itself.
-5. Tell me to restart Codex, and suggest a first question to ask about this repo.
-```
-
-### Updating in Codex
-
-Refresh the marketplace, then restart Codex:
-
-```
-codex plugin marketplace upgrade
-```
-
-Without the plugin: `codex mcp add illuminate -- npx -y @johnz4021/illuminate@latest channel` (restart Codex to update).
-From a checkout of this repo: `npm i && npm run build`, then
-`codex mcp add illuminate -- node "$PWD/packages/server/bin/illuminate.mjs" channel`.
+When a newer version is out, illuminate mentions it with your first map, at most once a day. To find out, it asks npm
+for the latest version number of `@johnz4021/illuminate` and sends nothing else. Set `ILLUMINATE_NO_UPDATE_CHECK=1` to
+turn that off.
 
 ## What you can ask
 
@@ -241,6 +151,8 @@ and fixes are still applied by illuminate only after you approve them.
 ## How it runs in Codex
 
 As in Claude Code, your Codex session does the reading and writing, and illuminate checks every claim and draws the map.
+
+Without the plugin: `codex mcp add illuminate -- npx -y @johnz4021/illuminate@latest channel` (restart Codex to update).
 Ask for a map in the chat, for example “Map what happens when a user signs up.” illuminate opens your default browser,
 and Codex gives you the link in case the tab didn't appear.
 

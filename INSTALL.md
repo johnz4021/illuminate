@@ -1,0 +1,68 @@
+# Installing illuminate
+
+Written for a coding agent installing illuminate for someone; people can follow it too. If you're the agent: you're
+either Claude Code or Codex, so follow that part. Install nothing other than illuminate without asking the person
+first. These commands download from GitHub and npm: if your sandbox blocks the network, ask the person to approve it,
+or give them the commands to run themselves.
+
+There's no API key to set up: illuminate uses the agent's own session and sign-in.
+
+## Claude Code
+
+1. Check `claude --version` is 2.1.275 or later and `node --version` is 20.19 or later. If Claude Code is older, tell
+   the person to run `claude update` themselves, and stop. If Node is missing or older, tell them, and offer to
+   install it with what their machine already uses (nvm, fnm, volta, asdf or Homebrew); do it only if they say yes.
+2. Run `claude plugin install illuminate --marketplace johnz4021/illuminate`. If it fails because the git clone timed
+   out, run it once more with `CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=300000` set.
+   (Inside Claude Code, the same is `/plugin marketplace add johnz4021/illuminate`, then
+   `/plugin install illuminate@illuminate`.)
+3. Run `claude plugin list` and check illuminate is there and enabled.
+4. Tell them to restart Claude Code, and suggest a first question about the repo they're in, such as "What happens
+   when a user signs up?" (or `/illuminate`, which suggests some). A map opens in their browser after about a minute.
+5. Mention that Claude Code can keep illuminate up to date by itself: `/plugin`, then **Marketplaces**,
+   **illuminate**, **Enable auto-update**.
+
+## Codex
+
+1. Check `node --version` is 20.19 or later. If Node is missing or older, tell the person, and offer to install it
+   with what their machine already uses (nvm, fnm, volta, asdf or Homebrew); do it only if they say yes.
+2. Run `codex plugin marketplace add johnz4021/illuminate`, then `codex plugin add illuminate@illuminate`. If
+   `codex plugin` isn't a command, tell them, and suggest updating Codex.
+3. Run `codex plugin list` and check illuminate@illuminate shows "installed, enabled".
+4. Run `codex help queue`, and on macOS also
+   `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex help queue`. If neither works, tell them they'll
+   ask about a map in the Codex chat rather than on the map itself.
+5. Tell them to restart Codex, and suggest a first question about the repo they're in, starting with "Map", such as
+   "Map what happens when a user signs up." A map opens in their browser after about a minute.
+
+## If it doesn't work
+
+### In Claude Code
+
+- **"Git clone timed out" while installing:** Claude Code downloads the plugin from GitHub, and a slow connection can
+  time out. Run the command again, or give it longer: `CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=300000 claude plugin install
+  illuminate --marketplace johnz4021/illuminate`.
+- **Claude doesn't make a map after the restart:** run `/mcp` in Claude Code. It shows whether the illuminate server
+  started, and its error if it didn't. The usual cause is Node: ask for a map anyway, and Claude checks Node, offers to
+  install or update it, and tells you what to restart.
+- **`/mcp` says illuminate "failed" or "Connection closed", but Node and Claude Code are new enough:** the first time
+  Claude Code starts illuminate, `npx` has to download it, and on a slow connection that can take longer than Claude
+  Code waits. Download it once yourself in a terminal (it starts, then exits straight away):
+
+  ```
+  npx -y @johnz4021/illuminate@0.5.15 channel </dev/null
+  ```
+
+  Then, in Claude Code, run `/mcp`, choose **plugin:illuminate:illuminate** and **Reconnect** (or restart Claude Code).
+  It starts quickly from then on. If that command prints an error instead, that error is the real problem: please
+  [open an issue](https://github.com/johnz4021/illuminate/issues) with it. An error about a missing
+  `@oxc-parser/binding-…` usually means npm's cache is damaged: delete `~/.npm/_npx` and run the command again.
+  Versions before 0.5.10 downloaded about 170 MB the first time, so this happened much more often; update as the
+  README says.
+
+### In Codex
+
+- **The map says to ask in the Codex chat:** asking on the map needs a Codex CLI with `codex queue` (check with
+  `codex help queue`; on macOS illuminate also uses the one in the ChatGPT app), and a chat that opened or made the
+  map. Without them, ask about the map in the Codex chat; Codex posts the checked reply there.
+- **A question on the map keeps waiting:** say "carry on with illuminate" in the Codex chat that opened the map.

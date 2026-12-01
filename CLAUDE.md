@@ -76,7 +76,7 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   Code binary only the standalone CLI uses, and downloading it made the plugin's first `npx` start too slow for Claude
   Code to wait for, so `sdkAgent` loads it on first use). Bump `release/package.json`, then each plugin the release
   is for, on its own: Claude Code's is `plugin/.claude-plugin/plugin.json` (its version and its inline `npx` args), plus
-  the `npx` command in the README's "If it doesn't work" and the skill's troubleshooting step 5; Codex's is
+  the `npx` command in INSTALL.md's "If it doesn't work" and the skill's troubleshooting step 5; Codex's is
   `plugin/.codex-plugin/plugin.json` (its version) and the `npx` args in `plugin/.codex-mcp.json` (Codex rejects an
   inline object). A plugin left out stays on the version it pins. A release for both: `cd release && npm publish
   --access public`. A release for one plugin only: publish with `--tag <that plugin>` (e.g. `--tag codex`), so npm's
