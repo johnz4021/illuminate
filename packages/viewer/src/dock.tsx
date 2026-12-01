@@ -3,6 +3,7 @@
 // wheel or trackpad. While the walkthrough runs, its controls are in the bubble beside its text (tour.tsx).
 import { useEffect, useState, type ReactNode } from 'react';
 import { store, stored } from './code';
+import { Hint } from './hint';
 import { parseToured, TOURED_KEY, withToured } from './toured';
 import type { CodeMap } from './types';
 
@@ -15,6 +16,9 @@ export type DockProps = {
   onTour: (stop: number | null) => void;
   /** How many boxes, arrows and gaps are selected (the hint changes once something is). */
   selected: number;
+  /** Whether to point out the walkthrough (a first-time hint, hint.tsx; decided by the page), and how to put it away. */
+  hint?: boolean;
+  onHintDone?: () => void;
   /** The question box (the composer), when it belongs here rather than in the conversation. */
   children?: ReactNode;
 };
@@ -32,7 +36,7 @@ function useToured(mapId: string, touring: boolean): boolean {
   return toured;
 }
 
-export function Dock({ map, mapId, tour, onTour, selected, children }: DockProps) {
+export function Dock({ map, mapId, tour, onTour, selected, hint = false, onHintDone = () => {}, children }: DockProps) {
   // The dock is only on a map's page, so the address names the map.
   const toured = useToured(mapId, tour !== null);
   const stops = map.tour.length;
@@ -43,6 +47,7 @@ export function Dock({ map, mapId, tour, onTour, selected, children }: DockProps
       {walk && (
         <section className="dock-part dock-walk" aria-label="Walkthrough">
           <h2 className="dock-title">Walkthrough</h2>
+          {hint && <Hint place="up" text="Steps through the answer, one part at a time." onClose={onHintDone} />}
           <button className={toured ? 'dock-start' : 'dock-start glow'} onClick={() => onTour(0)}>
             Take the walkthrough <span className="muted">{stops} {stops === 1 ? 'stop' : 'stops'}</span>
           </button>

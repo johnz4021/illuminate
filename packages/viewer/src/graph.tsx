@@ -1,6 +1,6 @@
 // The map itself: areas as containers, steps as boxes, labeled arrows, missing connections as red dashed arrows and a
 // proposed fix as a green dashed one. Click to select (shift-click adds).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -26,6 +26,7 @@ import type { Sel, View } from './state';
 import { ScreenThumb } from './screen';
 import { planGhost, planLabel, type Plan } from './plan';
 import { compares, marksIn, plansOf, type Change, type Ghost, type Proposed, type Version, type When } from './views';
+import { Hint, useHint } from './hint';
 import type { CheckReport, CodeMap, FixProposal, ScreenShow } from './types';
 
 const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
@@ -100,9 +101,10 @@ const WHEN: [When, string, string][] = [
 ];
 
 /** The key to a map of a change: which version is shown, and what each colour means in it. */
-function ChangeKey({ commit, when, onWhen }: { commit: string; when: When; onWhen: (w: When) => void }) {
+function ChangeKey({ commit, when, onWhen, hint }: { commit: string; when: When; onWhen: (w: When) => void; hint?: ReactNode }) {
   return (
     <div className="change-key">
+      {hint}
       <div className="seg" role="group" aria-label="Which version of the code to show">
         {WHEN.map(([w, label, title]) => (
           <button key={w} className={cls('seg-btn', when === w && 'on')} title={title} aria-pressed={when === w} onClick={() => onWhen(w)}>{label}</button>
@@ -140,9 +142,10 @@ function BranchKey({ branches, journey }: { branches: readonly Branch[]; journey
   );
 }
 /** The key to a map with a proposal: the code now, with the change (or each of its options), or both at once. */
-function PlanKey({ views, plan, onPlan, shown }: { views: readonly Plan[]; plan: Plan; onPlan: (p: Plan) => void; shown: ReadonlySet<string> }) {
+function PlanKey({ views, plan, onPlan, shown, hint }: { views: readonly Plan[]; plan: Plan; onPlan: (p: Plan) => void; shown: ReadonlySet<string>; hint?: ReactNode }) {
   return (
     <div className="change-key plan-key">
+      {hint}
       <div className="seg" role="group" aria-label="Which version of the proposal to show">
         {views.map((v) => {
           const { label, title } = planLabel(v);
@@ -363,6 +366,8 @@ export type GraphProps = {
   onClear: () => void;
   /** The version of the map on show (Before / After, or a proposal's), whenever it changes. */
   onVersion?: (version: Version) => void;
+  /** Whether the switch may point itself out now (a first-time hint, hint.tsx): not while the walkthrough's hint is up or it runs. */
+  hintable?: boolean;
 };
 
 /** Node ids a view is about: boxes directly, plus the ends of any arrows or gaps it names. */
@@ -403,6 +408,8 @@ export function MapGraph(p: GraphProps) {
   // On a map with a proposal: the code now, with the change (or one of its options), or both at once (`plan.ts`).
   const [planPick, setPlan] = useState<Plan>('both');
   const planIn = useMemo(() => plansOf(p.map, p.report), [p.map, p.report]);
+  // The first map with versions (a change or a proposal) points out its switch, once (hint.tsx), after the walkthrough's hint.
+  const [versionHint, versionHintDone] = useHint('versions', (p.hintable ?? true) && (!!p.report?.since?.commit || planIn.length > 0));
   // How each box and arrow looks in the version shown (views.ts, shared with the export).
   const marks = marksIn(p.map, p.report, { when, plan: planPick });
   const view: When = marks.when;
@@ -842,8 +849,8 @@ export function MapGraph(p: GraphProps) {
         // One panel for both keys, so they stack instead of covering each other.
         <Panel position="top-left">
           <div className="map-keys">
-            {p.report?.since?.commit && <ChangeKey commit={p.report.since.commit.slice(0, 7)} when={view} onWhen={setWhen} />}
-            {planIn.length > 0 && <PlanKey views={planIn} plan={plan} onPlan={setPlan} shown={planShown} />}
+            {p.report?.since?.commit && <ChangeKey commit={p.report.since.commit.slice(0, 7)} when={view} onWhen={(w) => { versionHintDone(); setWhen(w); }} hint={versionHint && <Hint place="down" text="See the code before or after the change." onClose={versionHintDone} />} />}
+            {planIn.length > 0 && <PlanKey views={planIn} plan={plan} onPlan={(v) => { versionHintDone(); setPlan(v); }} shown={planShown} hint={versionHint && !p.report?.since?.commit && <Hint place="down" text="See the code now, or with the change made." onClose={versionHintDone} />} />}
             {keyed.length > 0 && <BranchKey branches={keyed} journey={p.map.view === 'journey'} />}
           </div>
         </Panel>

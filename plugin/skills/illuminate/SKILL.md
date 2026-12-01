@@ -27,6 +27,20 @@ Don't use it for a question about a single line or function; answer that directl
 
 ## How to run it
 
+**When they give no question** (`/illuminate` on its own): don't call `illuminate_map` yet. Take a few seconds to see
+what is worth mapping, with quick reads only: `git status --short`, `git log --oneline -5`, the start of the README, and
+how many maps `.illuminate/maps/` holds. Then ask what they want mapped, offering up to four questions written for this
+repo, each one `illuminate_map` could take as it is:
+
+- "What did my uncommitted changes do?" first, when there are uncommitted changes (or "What did my last commit
+  change?" when there are none and the last commit is real work).
+- One or two of the app's main flows, in its own words ("How does a message get from send to the other person?").
+- "Open a saved map" when there are some.
+
+In Claude Code, ask with AskUserQuestion: it shows them as choices and lets them type their own. In Codex, list them in a
+short message and ask which, or what else. Then call `illuminate_map` with the one they pick (`illuminate_open` for
+saved maps). Don't explore more than this: the map's own request does that.
+
 **In Claude Code with the illuminate MCP server** (you have an `illuminate_map` tool): call `illuminate_map` with the
 user's question in their own words. It opens the map in their browser and hands you work as requests: explore the code,
 then `illuminate_submit` your output. Keep going while results hold another request. Once the map is ready, call

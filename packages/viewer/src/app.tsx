@@ -10,6 +10,9 @@ import { ConversationButton } from './history';
 import { SelectionBubble } from './bubble';
 import { ExportMenu } from './export-menu';
 import type { Version } from './views';
+import { hintSeen, useHint } from './hint';
+import { stored } from './code';
+import { parseToured, TOURED_KEY } from './toured';
 import { MapGraph } from './graph';
 import { Home } from './home';
 import { navigate, usePath } from './nav';
@@ -127,6 +130,14 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
   const [draft, setDraft] = useState('');
   const [panelWidth, setPanelWidth] = usePanelWidth();
   const wasConnected = useRef(false);
+  // First-time hints (hint.tsx): the walkthrough's on the first map of someone who has never taken one, then the
+  // version switch's (MapGraph), never both at once. Until the walkthrough's has been decided, the switch's waits.
+  const walkWanted = !!s.report && !!s.map && s.map.tour.length > 0 && parseToured(stored(TOURED_KEY)).length === 0;
+  const [walkHint, walkHintDone] = useHint('walkthrough', walkWanted);
+  const walkFirst = walkHint || (walkWanted && !hintSeen('walkthrough'));
+  useEffect(() => {
+    if (s.tour !== null) walkHintDone();
+  }, [s.tour]);
 
   const load = useCallback(() => {
     api.get(mapId).then(
@@ -276,14 +287,14 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
         <div className="canvas">
           {s.map && drawn ? (
             <>
-              <MapGraph map={drawn} report={s.report} selection={s.selection} view={view} fresh={s.fresh} added={added} ghost={pendingFix ?? null} touring={touring} onSelect={onSelect} onClear={onClear} onVersion={setVersion} />
+              <MapGraph map={drawn} report={s.report} selection={s.selection} view={view} fresh={s.fresh} added={added} ghost={pendingFix ?? null} touring={touring} onSelect={onSelect} onClear={onClear} onVersion={setVersion} hintable={!walkFirst && s.tour === null} />
               {!panel && <ConversationButton state={onPage} dispatch={dispatch} />}
               {selSize(s.selection) > 0 && (
                 <SelectionBubble mapId={mapId} map={drawn} report={s.report} selection={s.selection} onClose={onClear} />
               )}
               {/* A box picked during the walkthrough has the floor until it's closed, or the next stop. */}
               {touring && selSize(s.selection) === 0 && <TourBubble map={s.map} stop={s.tour!} onTour={(stop) => dispatch({ type: 'tour', stop })} onAsk={inChat ? undefined : () => { setStepOn(s.tour); document.getElementById('ask')?.focus(); }} />}
-              <Dock map={s.map} mapId={mapId} tour={s.tour} onTour={(stop) => dispatch({ type: 'tour', stop })} selected={selSize(s.selection)}>
+              <Dock map={s.map} mapId={mapId} tour={s.tour} onTour={(stop) => dispatch({ type: 'tour', stop })} selected={selSize(s.selection)} hint={walkHint} onHintDone={walkHintDone}>
                 {askInPanel ? null : composer}
               </Dock>
             </>

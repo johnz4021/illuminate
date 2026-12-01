@@ -131,6 +131,15 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   in-app `<a href>` clicks are taken over, so the page never reloads. A download (`download` attribute, or a `blob:`
   link, which has the page's origin too) is left to the browser, and the export's download link is never put on the
   page: taken over, it sent Export to the home page.
+- **First-time hints** (`viewer/src/hint.tsx`): testers missed the walkthrough and the Before / After switch, so a small
+  dark bubble points each out once, ever (kept in localStorage, `illuminate-hints-seen`; it counts as seen as soon as it
+  shows, and on that map stays until the control is used or the bubble closed). At most one at a time: the walkthrough's
+  comes first, on the first map (any kind) of someone who has never taken one, since it is how every map is read; the
+  first map with versions (a change or a proposal, one hint for both) points at its switch once that hint is put away
+  or the walkthrough has run (MapScreen decides the order, `hintable` on MapGraph). No tours, no other onboarding.
+- **An empty `/illuminate`** (the skill): Claude glances at the repo (git status and log, the README, saved maps) and
+  asks what to map with up to four questions for this repo (AskUserQuestion in Claude Code, a short list in Codex),
+  uncommitted changes first, before calling `illuminate_map`.
 - **Arrow label words** (the `label` rule in `MAP_RULES`): an arrow reads as a sentence, "<from box> <label> <to box>",
   so a label says who does the next step when it isn't the box the arrow leaves ("then Alice claims", not "claims with
   secret" after a box about Bob).
