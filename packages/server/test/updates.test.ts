@@ -72,15 +72,23 @@ describe('update check', () => {
     expect(codex).not.toContain('claude plugin');
   });
 
-  it('keeps the Claude Code and Codex plugin manifests on the same version', () => {
+  it('has each plugin run the version it says it is, and the published package no older than either', () => {
     const json = (p: string) => JSON.parse(readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8'));
     const claude = json('plugin/.claude-plugin/plugin.json');
     const codex = json('plugin/.codex-plugin/plugin.json');
     const codexMcp = json('plugin/.codex-mcp.json');
-    expect(codex.version).toBe(claude.version);
+    const release = json('release/package.json');
+    // The two plugins are released on their own (CLAUDE.md, Publishing), so each only has to agree with itself.
+    const pinned = (args: string[]) => args.find((a) => a.startsWith('@johnz4021/illuminate@'))?.split('@').pop();
+    expect(pinned(claude.mcpServers.illuminate.args)).toBe(claude.version);
+    expect(pinned(codexMcp.mcpServers.illuminate.args)).toBe(codex.version);
     expect(codex.name).toBe(claude.name);
     // Codex only takes a path here (an object inline makes the manifest invalid there).
     expect(codex.mcpServers).toBe('./.codex-mcp.json');
-    expect(codexMcp.mcpServers.illuminate.args).toEqual(claude.mcpServers.illuminate.args);
+    // Apart from the version, both start the server the same way.
+    const unpinned = (args: string[]) => args.map((a) => (a.startsWith('@johnz4021/illuminate@') ? '@johnz4021/illuminate' : a));
+    expect(unpinned(codexMcp.mcpServers.illuminate.args)).toEqual(unpinned(claude.mcpServers.illuminate.args));
+    expect(isNewer(claude.version, release.version)).toBe(false);
+    expect(isNewer(codex.version, release.version)).toBe(false);
   });
 });

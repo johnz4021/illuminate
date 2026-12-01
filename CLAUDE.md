@@ -74,10 +74,15 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
 - Publishing: `npm run release` builds `release/` (server, core and facts bundled by esbuild into one file, plus the
   built viewer; third-party packages stay pinned dependencies, except the Agent SDK, an optional peer: it brings a ~250 MB Claude
   Code binary only the standalone CLI uses, and downloading it made the plugin's first `npx` start too slow for Claude
-  Code to wait for, so `sdkAgent` loads it on first use). Bump the version in `release/package.json`,
-  `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json` and the `npx` args (in both manifests'
-  servers: `plugin.json` inline for Claude Code, `plugin/.codex-mcp.json` for Codex, which rejects an inline object)
-  and the `npx` command in the README's "If it doesn't work" and the skill's troubleshooting step 5 together, then `cd release && npm publish --access public`.
+  Code to wait for, so `sdkAgent` loads it on first use). Bump `release/package.json`, then each plugin the release
+  is for, on its own: Claude Code's is `plugin/.claude-plugin/plugin.json` (its version and its inline `npx` args), plus
+  the `npx` command in the README's "If it doesn't work" and the skill's troubleshooting step 5; Codex's is
+  `plugin/.codex-plugin/plugin.json` (its version) and the `npx` args in `plugin/.codex-mcp.json` (Codex rejects an
+  inline object). A plugin left out stays on the version it pins. A release for both: `cd release && npm publish
+  --access public`. A release for one plugin only: publish with `--tag <that plugin>` (e.g. `--tag codex`), so npm's
+  `latest` stays what every plugin can update to; otherwise the update check tells the other plugin's users about a
+  version their plugin doesn't run. Publish before pushing: the plugins come from GitHub, their server from npm.
+  `test/updates.test.ts` checks each plugin pins its own version.
 - `@illuminate/facts` was carried over from the hackathon harness (`../Speedhacks-project/packages/core`) with its tests.
   The harness is a separate project; don't import from it or edit it from here.
 - Test fixtures: `packages/facts/test/{alias-repo,fixture-py,fixture-go}` and `packages/core/test/fixtures/care-app`
