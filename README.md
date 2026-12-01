@@ -220,12 +220,12 @@ Ask for a map in the chat, for example “Map what happens when a user signs up.
 browser. Codex gives you the link in case the tab didn’t appear.
 
 Select a box or arrow, type your question on the map, and press Send. illuminate queues a turn in the chat that
-made the map. If Codex is busy, the question can wait until its current turn finishes. The checked answer appears
-on the map. If the page keeps waiting, say “carry on with illuminate” in the original chat.
+most recently opened or made a map on this connection. If Codex is busy, the question can wait until its current
+turn finishes. The checked answer appears on the map. If the page keeps waiting, say “carry on with illuminate” in the original chat.
 
 Pairing uses the chat ID from `CODEX_THREAD_ID` and a Codex CLI that supports `codex queue`. On macOS,
-illuminate also checks the CLI bundled with ChatGPT. If pairing is unavailable, the page tells you to ask in
-the Codex chat. Select a step first if you want to ask about it. Codex posts the checked reply in that chat.
+illuminate also checks the CLI bundled with ChatGPT. You can also ask in the Codex chat and get the checked reply there.
+If pairing is unavailable, the page directs you to that chat. Select a step first if you want to ask about it. Codex posts the checked reply in that chat.
 
 From a built checkout, test delivery with `node scripts/test-codex-queue.mjs /path/to/codex`. It runs a local
 Codex app-server in a temporary home with a scripted model, submits a question through the viewer's HTTP

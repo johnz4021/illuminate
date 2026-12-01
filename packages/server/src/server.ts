@@ -30,7 +30,7 @@ export type PageSelection = { selection: Selection; step: string | null; at: num
 export type JobState = { kind: JobKind; question: string; progress: string[] };
 export type ServerEvent =
   | { type: 'agent'; agent: PageAgent }
-  | { type: 'job'; mapId: string; job: JobKind; status: 'started' | 'done' | 'failed'; question: string; error?: string }
+  | { type: 'job'; mapId: string; job: JobKind; status: 'started' | 'done' | 'failed'; question: string; error?: string; fromChat?: boolean }
   | { type: 'progress'; mapId: string; job: JobKind; kind: string; text: string }
   | { type: 'map'; mapId: string; meta: MapMeta; map: CodeMap; report: CheckReport }
   | { type: 'answer'; mapId: string; answer: Answer }
@@ -197,7 +197,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     return id;
   }
 
-  function startAsk(mapId: string, question: string, selection: Selection, opts: { wordsOnly?: boolean } = {}) {
+  function startAsk(mapId: string, question: string, selection: Selection, opts: { wordsOnly?: boolean; fromChat?: boolean } = {}) {
     const stored = store.get(mapId);
     if (!stored) throw new HttpError(404, 'No such map.');
     if (jobs.has(mapId)) throw new HttpError(409, busy);
@@ -229,7 +229,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
         endJob(mapId);
         if (r.answer.added.length || r.answer.screens?.length || r.answer.proposed?.length) publishMap(next);
         broadcast({ type: 'answer', mapId, answer: r.answer });
-        broadcast({ type: 'job', mapId, job: 'ask', status: 'done', question: q });
+        broadcast({ type: 'job', mapId, job: 'ask', status: 'done', question: q, fromChat: opts.fromChat });
       } catch (err) {
         endJob(mapId);
         broadcast({ type: 'job', mapId, job: 'ask', status: 'failed', question: q, error: errorText(err) });
@@ -254,7 +254,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     const picked = [...(selection.nodes ?? []), ...(selection.edges ?? []), ...(selection.absences ?? [])];
     // Like the page's own box: a walkthrough stop on screen, with nothing picked, is what the question is about.
     const q = got?.step && !picked.length && question.trim() ? askAboutStep(got.step, question.trim()) : question;
-    startAsk(mapId, q, selection);
+    startAsk(mapId, q, selection, { fromChat: true });
     return { mapId, question: q.trim(), selected: picked.map(name) };
   }
 

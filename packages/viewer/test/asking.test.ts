@@ -27,6 +27,7 @@ describe('asking about the map', () => {
   it('reports the selection only when questions are asked in the chat', () => {
     const sel = { ...emptySel(), nodes: ['s4'] };
     expect(selectionReport(DEFAULT_AGENT, sel, null)).toBeNull();
+    expect(selectionReport({ ...codex, asks: 'page' }, sel, 'Step')).toEqual({ selection: sel, step: 'Step' });
     expect(selectionReport(codex, sel, 'Step')).toEqual({ selection: sel, step: 'Step' });
   });
 });

@@ -215,8 +215,8 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   to `illuminate_map` or `illuminate_open`. With a paired chat and a CLI that supports `codex queue`, the page
   has a question box. Between turns the bridge queues a ticket in that chat. Codex claims it with
   `illuminate_next`, submits its work, and the checked answer appears on the map. Pairing later updates open
-  pages over their WebSockets, keeping their URLs and running jobs. A connection stays paired to one chat.
-  Without pairing, the page directs the person to the chat. `illuminate_ask` uses the map URL or the most
+  pages over their WebSockets, keeping their URLs and running jobs. Opening or making a map from another chat on the same connection directs future page questions there.
+  Chat questions work with or without pairing. Without pairing, the page directs the person to the chat. `illuminate_ask` uses the map URL or the most
   recently used map, including the selection or walkthrough step reported by the page. `chatReply` returns the
   checked answer and cited lines for Codex to post there. Fix approvals and new-map offers stay on the page.
   Codex has no background listening call. Tool waits return within 40 s, and requests over 28k characters

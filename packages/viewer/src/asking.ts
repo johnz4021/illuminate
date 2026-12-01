@@ -1,4 +1,4 @@
-// A paired chat takes questions from the map. An unpaired chat uses the selection reported by the page.
+// Page questions include their selection directly. Codex also uses the reported selection for chat questions.
 import type { FixState, Sel } from './state';
 import type { Answer, PageAgent } from './types';
 
@@ -23,9 +23,9 @@ export function chatHint(agent: PageAgent, selected: number, step: string | null
   };
 }
 
-/** What the page tells illuminate about itself, or null when there's no need (questions are typed on the page). */
+/** What the page tells illuminate about itself, or null for hosts that take questions only on the page. */
 export function selectionReport(agent: PageAgent, selection: Sel, step: string | null): { selection: Sel; step: string | null } | null {
-  return asksInChat(agent) ? { selection, step } : null;
+  return agent.name === 'Codex' || asksInChat(agent) ? { selection, step } : null;
 }
 
 /**

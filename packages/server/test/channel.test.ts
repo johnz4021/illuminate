@@ -7,7 +7,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, parseMap } from '@illuminate/core';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createBridge, NEVER_PICKED_UP, NOT_PICKED_UP } from '../src/bridge';
 import { createChannel, partsOf } from '../src/channel';
 import { CODEX, CODEX_CLIENT } from '../src/host';
@@ -446,10 +446,21 @@ describe('the channel in Codex', () => {
       const api = url.origin + '/api/maps/patient-converts';
       const readMap = async () => (await fetch(api, { headers })).json() as Promise<{ agent: { asks: string }; answers: { concept: string }[] }>;
       expect((await readMap()).agent.asks).toBe('page');
+      const latestThread = 'aaaaaaaa-1234-4321-abcd-123456789abc';
+      const reopened = await call('illuminate_open', { repo: root, thread_id: latestThread });
+      expect(reopened.isError).toBe(false);
       const question = 'What starts the conversion?';
-      expect((await fetch(api + '/ask', { method: 'POST', headers, body: JSON.stringify({ question }) })).status).toBe(202);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        expect((await fetch(api + '/ask', { method: 'POST', headers, body: JSON.stringify({ question }) })).status).toBe(202);
+        await vi.advanceTimersByTimeAsync(30_000);
+        const state = await (await fetch(api, { headers })).json() as { job: { progress: string[] } };
+        expect(state.job.progress.at(-1)).toBe('Waiting for Codex. If the chat is idle, say “carry on with illuminate” there.');
+      } finally {
+        vi.useRealTimers();
+      }
       const { ticket } = await waitFor(() => queued[0]);
-      expect(queued).toEqual([{ thread, ticket }]);
+      expect(queued).toEqual([{ thread: latestThread, ticket }]);
       expect((await call('illuminate_next', { ticket: 'another-session/r1' })).text).toContain('already been handled or expired');
       const work = await call('illuminate_next', { ticket });
       expect(work.text).toContain(question);
@@ -460,6 +471,37 @@ describe('the channel in Codex', () => {
       expect((await readMap()).answers.at(-1)?.concept).toBe(concept);
     } finally {
       ws.close();
+    }
+  });
+
+  it('returns a checked reply for a question typed in a paired chat', async () => {
+    const count = queued.length;
+    const work = await call('illuminate_ask', { url: mapUrl, question: 'When does the nightly job run?' });
+    const concept = 'The job runs at 2 a.m.';
+    const done = await call('illuminate_submit', { request_id: requestId(work.text), output: { route: 'answer', concept, refs: ['j1'] } });
+    expect(done.text).toContain('Post the reply between the lines');
+    expect(done.text).toContain(concept);
+    expect(queued).toHaveLength(count);
+  });
+
+  it('directs a chat with a thread ID but no compatible CLI to ask in chat', async () => {
+    const send = vi.fn();
+    const fallback = createChannel({ root, port: 0, open: () => {}, queue: { findCommand: async () => null, send } });
+    const c = new Client({ name: CODEX_CLIENT, version: '0' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([fallback.mcp.connect(b), c.connect(a)]);
+      const r = await c.callTool({ name: 'illuminate_open', arguments: { thread_id: 'aaaaaaaa-1234-4321-abcd-123456789abc' } });
+      const message = (r.content as { text: string }[])[0]!.text;
+      expect(message).toContain('Ask in the Codex chat');
+      expect(message).not.toMatch(/queue/i);
+      const url = new URL(message.match(/http:\/\/\S+/)![0]);
+      const page = await (await fetch(url.origin + '/api/maps', { headers: { 'x-illuminate-token': url.searchParams.get('t')! } })).json() as { agent: { asks: string } };
+      expect(page.agent.asks).toBe('chat');
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      await c.close();
+      await fallback.close();
     }
   });
 

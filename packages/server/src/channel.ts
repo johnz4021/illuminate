@@ -84,8 +84,8 @@ export const CHANNEL_INSTRUCTIONS = [
   '- If an illuminate channel message arrives instead, call illuminate_next to get the request.',
   'In Codex (no illuminate_listen there):',
   '- For page questions, get the current chat UUID with printenv CODEX_THREAD_ID. Pass it as thread_id to illuminate_map or illuminate_open if available. A queued map message names a ticket: call illuminate_next with that ticket.',
-  '- Pass `repo`, the absolute path of the project, to illuminate_map and illuminate_open. illuminate opens their default browser. Give them the link in case the tab didn\'t appear. In a paired chat, questions and checked answers belong on the map.',
-  '- If the map directs the person to chat and they ask about it in the chat (the map, a box or arrow, what they selected, a walkthrough step), call illuminate_ask with their question and the page\'s current URL if you know it. illuminate adds what they selected on the page.',
+  '- Pass `repo`, the absolute path of the project, to illuminate_map and illuminate_open. illuminate opens their default browser. Give them the link in case the tab didn\'t appear. A question sent from the map gets its checked answer on the map.',
+  '- When the person asks about the map in the chat (the map, a box or arrow, what they selected, a walkthrough step), call illuminate_ask with their question and the page\'s current URL if you know it. illuminate adds what they selected on the page.',
   '- A long request comes in parts: read every part with illuminate_more before you start. If a result says illuminate is still working, or the person says to carry on with illuminate, call illuminate_next.',
 ].join('\n');
 
@@ -424,7 +424,7 @@ export function createChannel(o: ChannelOptions) {
           : 'Tell the person in a sentence; the map does the explaining. They can take the walkthrough, or select any box and ask about it there.',
         listen,
       ].filter(Boolean).join('\n');
-    } else if (queue) {
+    } else if (queue && !e.fromChat) {
       message = 'The checked answer is on the map. Acknowledge briefly.';
     } else if (codex()) {
       const a = lastAnswer.get(e.mapId);
@@ -525,11 +525,13 @@ export function createChannel(o: ChannelOptions) {
         if (typeof thread === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(thread)) {
           queueCommand ??= queueClient.findCommand();
           const command = await queueCommand;
-          if (queue && queue.thread !== thread) return text('This Illuminate connection already belongs to another Codex chat.', true);
-          if (command && !queue) {
+          if (command && queue?.thread !== thread) {
+            const alreadyPaired = !!queue;
             queue = { command, thread };
-            const page = host().page;
-            await Promise.all([...servers.values()].map((server) => server.then((s) => s.setPageAgent(page))));
+            if (!alreadyPaired) {
+              const page = host().page;
+              await Promise.all([...servers.values()].map((server) => server.then((s) => s.setPageAgent(page))));
+            }
           }
         }
       }
@@ -555,7 +557,6 @@ export function createChannel(o: ChannelOptions) {
           };
         }
         case 'illuminate_ask': {
-          if (queue) return text('This chat is paired. Ask the question on the map to see the checked answer there.');
           const question = String(args.question ?? '').trim();
           if (!question) return text('Pass the person\'s question.', true);
           const page = await pageFor(args.url);

@@ -1,4 +1,4 @@
-// An answer to a question from an unpaired Codex chat. The references and notes on lines of code are checked,
+// An answer to a question from the Codex chat. The references and notes on lines of code are checked,
 // and the map lights up what the answer is about. Codex gets the checked
 // answer, with the code its notes point at read again now (`codeForNotes`), as Markdown code blocks with line numbers.
 // Codex is told to post it unchanged; that is an instruction, not something illuminate can enforce.
