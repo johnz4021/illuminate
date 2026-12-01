@@ -1,16 +1,16 @@
 # <img src="docs/images/logo.svg" alt="" width="34" align="center"> illuminate
 
-Ask Claude Code how your code works and get a map you can point at. Claude reads the repo and draws the answer as
-boxes and arrows in your browser. A plain program then checks every box and arrow against the real code before you see
-it, so the map can't show something that isn't there.
+Ask Claude Code or Codex how your code works and get a map you can point at. Your agent reads the repo and draws the
+answer as boxes and arrows in your browser. A plain program then checks every box and arrow against the real code before
+you see it, so the map can't show something that isn't there.
 
-Using Codex? Support is in [preview](#codex-preview).
+Install it in [Claude Code](#install-in-claude-code) or [Codex](#install-in-codex).
 
 ![A map of what happens when a patient converts, with the missing connection marked in red](docs/images/arch.png)
 
 Design: [Codemap v1 Design](https://claude.ai/artifact/55L8tokprGe61qtfpDXJ5h).
 
-## Install
+## Install in Claude Code
 
 You need Claude Code 2.1.275 or later (`claude --version`) and Node 20.19 or later (`node --version`). There is no API
 key to set up: illuminate uses your own Claude Code session and sign-in.
@@ -51,7 +51,7 @@ Install the illuminate plugin for Claude Code for me (https://github.com/johnz40
 4. Tell me to restart Claude Code, and suggest a first question to ask about this repo.
 ```
 
-For Codex, see [Codex (preview)](#codex-preview).
+For Codex, see [Install in Codex](#install-in-codex).
 
 ### If it doesn't work
 
@@ -76,7 +76,7 @@ For Codex, see [Codex (preview)](#codex-preview).
   Versions before 0.5.10 downloaded about 170 MB the first time, so this happened much more often; update with the
   steps below.
 
-## Updating
+## Updating in Claude Code
 
 Turn on auto-update once, and Claude Code keeps illuminate current by itself: `/plugin`, then **Marketplaces**,
 **illuminate**, **Enable auto-update**. When it fetches a new version it says "Plugin updated"; restart Claude Code to
@@ -92,6 +92,54 @@ claude plugin update illuminate@illuminate
 When a newer version is out, illuminate mentions it with your first map, at most once a day. To find out, it asks npm
 for the latest version number of `@johnz4021/illuminate` and sends nothing else. Set `ILLUMINATE_NO_UPDATE_CHECK=1` to
 turn that off.
+
+## Install in Codex
+
+You need Node 20.19 or later (`node --version`). There is no API key to set up: illuminate uses your own Codex session
+and sign-in.
+
+**1. Install the plugin.** In a terminal:
+
+```
+codex plugin marketplace add johnz4021/illuminate
+codex plugin add illuminate@illuminate
+```
+
+**2. Restart Codex.**
+
+**3. Ask how something works**, in any repo:
+
+> Map what happens when a user signs up.
+
+A map opens in your browser after about a minute. See [How it runs in Codex](#how-it-runs-in-codex) for asking about it.
+
+### Or have Codex install it
+
+Paste this into Codex:
+
+```
+Install the illuminate plugin for Codex for me (https://github.com/johnz4021/illuminate):
+1. Check `node --version` is 20.19 or later. If Node is missing or older, tell me, and offer to install it with what
+   my machine already uses (nvm, fnm, volta, asdf or Homebrew); only do it if I say yes.
+2. Run `codex plugin marketplace add johnz4021/illuminate`, then `codex plugin add illuminate@illuminate`.
+3. Run `codex plugin list` and check illuminate@illuminate shows "installed, enabled".
+4. Run `codex help queue`, and on macOS also
+   `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex help queue`. If neither works, tell me that I'll
+   ask about a map in this chat rather than on the map itself.
+5. Tell me to restart Codex, and suggest a first question to ask about this repo.
+```
+
+### Updating in Codex
+
+Refresh the marketplace, then restart Codex:
+
+```
+codex plugin marketplace upgrade
+```
+
+Without the plugin: `codex mcp add illuminate -- npx -y @johnz4021/illuminate@latest channel` (restart Codex to update).
+From a checkout of this repo: `npm i && npm run build`, then
+`codex mcp add illuminate -- node "$PWD/packages/server/bin/illuminate.mjs" channel`.
 
 ## What you can ask
 
@@ -190,46 +238,19 @@ Differences from the CLI: Claude works with your session's own tools and permiss
 secret-file guard of the Agent SDK session aren't enforced, only asked for. Everything shown still passes the checker,
 and fixes are still applied by illuminate only after you approve them.
 
-## Codex (preview)
+## How it runs in Codex
 
-Codex support is in preview. You can share feedback and follow progress on
-[the Codex issue](https://github.com/johnz4021/illuminate/issues/1).
+As in Claude Code, your Codex session does the reading and writing, and illuminate checks every claim and draws the map.
+Ask for a map in the chat, for example “Map what happens when a user signs up.” illuminate opens your default browser,
+and Codex gives you the link in case the tab didn't appear.
 
-Your Codex session does the reading and writing, and illuminate checks every claim and draws the map, as in Claude
-Code. Install it as a plugin:
+Select a box or arrow, type your question on the map, and press Send. illuminate queues a turn in the chat that most
+recently opened or made a map, and the checked answer appears on the map. If Codex is busy, the question waits until
+its current turn finishes; if the page keeps waiting, say “carry on with illuminate” in that chat. You can also ask in
+the Codex chat (select a box or a walkthrough step first to ask about it), and Codex posts the checked reply there.
 
-```
-codex plugin marketplace add johnz4021/illuminate
-codex plugin add illuminate@illuminate
-```
-
-Then restart Codex. Or paste this into Codex:
-
-```
-Install the illuminate plugin for Codex for me (https://github.com/johnz4021/illuminate):
-1. Check `node --version` is 20.19 or later. If Node is missing or older, tell me and stop.
-2. Run `codex plugin marketplace add johnz4021/illuminate`, then `codex plugin add illuminate@illuminate`.
-3. Tell me to restart Codex, then to ask for a map in the chat.
-```
-
-Or add only the server: `codex mcp add illuminate -- npx -y @johnz4021/illuminate@latest channel`. From a checkout of
-this repo: `npm i && npm run build`, then `codex mcp add illuminate -- node "$PWD/packages/server/bin/illuminate.mjs" channel`.
-To update the plugin, refresh its marketplace with `codex plugin marketplace upgrade`; with `@latest`, restart Codex.
-
-Ask for a map in the chat, for example “Map what happens when a user signs up.” illuminate opens your default
-browser. Codex gives you the link in case the tab didn’t appear.
-
-Select a box or arrow, type your question on the map, and press Send. illuminate queues a turn in the chat that
-most recently opened or made a map on this connection. If Codex is busy, the question can wait until its current
-turn finishes. The checked answer appears on the map. If the page keeps waiting, say “carry on with illuminate” in the original chat.
-
-Pairing uses the chat ID from `CODEX_THREAD_ID` and a Codex CLI that supports `codex queue`. On macOS,
-illuminate also checks the CLI bundled with ChatGPT. You can also ask in the Codex chat and get the checked reply there.
-If pairing is unavailable, the page directs you to that chat. Select a step first if you want to ask about it. Codex posts the checked reply in that chat.
-
-From a built checkout, test delivery with `node scripts/test-codex-queue.mjs /path/to/codex`. It runs a local
-Codex app-server in a temporary home with a scripted model, submits a question through the viewer's HTTP
-endpoint, and verifies that the queued turn reaches the model and the checked answer is saved.
+Asking on the map needs a Codex CLI that has `codex queue` (check with `codex help queue`). On macOS, illuminate also
+uses the one bundled with the ChatGPT desktop app, which has it. Without it, the map tells you to ask in the Codex chat.
 
 Differences from Claude Code:
 - Codex cuts off a tool call after a minute by default (`tool_timeout_sec`), so illuminate's calls return within about 40
@@ -331,6 +352,10 @@ npm test           # every package (no model calls; Claude is scripted in tests)
 npm run typecheck
 npm run build      # the viewer bundle the server serves
 ```
+
+To test Codex delivery from a built checkout: `node scripts/test-codex-queue.mjs /path/to/codex`. It runs a local Codex
+app-server in a temporary home with a scripted model, submits a question through the viewer's HTTP endpoint, and checks
+that the queued turn reaches the model and the checked answer is saved.
 
 `packages/core/test/fixtures/care-app` is the reference app: staff convert a patient, the app announces it, nothing
 listens, so the welcome email never goes out. `care-app.map.json` is the map of that question.
