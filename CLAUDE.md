@@ -180,8 +180,12 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   arrows with room made for them, ways in first). `score.ts` measures each the way the map draws it (the same
   `linkGeometry` and `placeLabels` the map uses): arrows under a box, arrows on top of each other, hidden labels,
   labels on boxes, crossings, long detours, and how much the map shrinks to fit a laptop's map area (1400×620); lower
-  wins, ties go to the earlier candidate. All code, no model: the same map always gets the same layout, in ~70 ms
-  (median; ~0.7 s for the biggest). With answer additions, the choice is made on the map as first drawn and the
+  wins, ties go to the earlier candidate. A long map (one none of the three fits on a laptop without shrinking) gets a
+  fourth, `chapters` (`viewer/src/chapters.ts`): the left-to-right layout's areas wrapped onto rows like lines of text,
+  breaking only between areas, each row laid out by ELK on its own; the arrows between rows are routed there in
+  straight runs around boxes and area titles, each with its own spot and lane (`routeAround`). It is scored like the
+  rest, so it is drawn only when it reads better; nothing to click, the map is all there. All code, no model: the same
+  map always gets the same layout, in ~110 ms (median; ~0.9 s for the biggest). With answer additions, the choice is made on the map as first drawn and the
   additions are fitted onto it (Layers), so it never changes. Routed points are cleaned up: ends snapped onto their
   box's side, steps under 10 px lined up, sub-pixel differences treated as straight (`cornered` would draw them as
   turns). Journeys and timelines lay themselves out as before. `layout.chosen` says which won and how each scored.

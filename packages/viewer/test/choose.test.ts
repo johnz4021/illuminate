@@ -33,6 +33,12 @@ const busy = build(['in', 'work', 'check'], [
   ['ask', 'start'], ['start', 'scan'], ['scan', 'draft'], ['draft', 'read'], ['read', 'ids'], ['read', 'links'], ['read', 'cites'],
   ['ids', 'best'], ['links', 'best'], ['cites', 'best'], ['best', 'fix'], ['fix', 'draft'], ['start', 'best'],
 ]);
+// A long flow: six areas one after another, each two steps, so laid out left to right it is far wider than a screen.
+const long = build(
+  Array.from({ length: 6 }, (_, i) => `stage${i}`),
+  Array.from({ length: 6 }, (_, i) => [[`s${i}a`, `stage${i}`], [`s${i}b`, `stage${i}`]] as [string, string][]).flat(),
+  Array.from({ length: 11 }, (_, i) => [`s${i >> 1}${i % 2 ? 'b' : 'a'}`, `s${(i + 1) >> 1}${(i + 1) % 2 ? 'b' : 'a'}`] as [string, string]),
+);
 const linksOf = (map: CodeMap) => map.edges.map((e) => ({ id: `e:${e.id}`, from: e.from, to: e.to, label: e.label }));
 const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
@@ -128,7 +134,7 @@ describe('choosing the layout', () => {
     for (const map of [care, busy]) {
       const l = await chooseLayout(map, []);
       const scores = Object.entries(l.chosen!.scores).map(([name, s]) => [name, s!.score] as const);
-      expect(scores).toHaveLength(3);
+      expect(scores.map(([name]) => name)).toEqual(expect.arrayContaining(['columns', 'routed-down', 'routed-right']));
       expect(l.chosen!.scores[l.chosen!.name]!.score).toBe(Math.min(...scores.map(([, s]) => s)));
     }
   });
@@ -158,5 +164,59 @@ describe('choosing the layout', () => {
     // The arrows the map had keep their routes; the new one is drawn the usual way.
     for (const e of busy.edges) expect(after.routes?.[`e:${e.id}`]).toEqual(before.routes?.[`e:${e.id}`]);
     expect(after.routes?.['e:more-e']).toBeUndefined();
+  });
+});
+
+describe('chapters: a long map wrapped onto rows', () => {
+  it('wraps a long flow onto rows, breaking only between areas, and is chosen for it', async () => {
+    const l = await layoutMap(long);
+    expect(l.chosen?.name).toBe('chapters');
+    expect(l.chosen!.scores.chapters!.fit).toBeGreaterThan(l.chosen!.scores['routed-right']!.fit);
+    // Each area is whole on one row, and the rows go top to bottom in the flow's order.
+    const tops = [...new Set(Object.values(l.areas).map((a) => Math.round(a.y)))];
+    expect(tops.length).toBeGreaterThan(1);
+    const order = long.areas.map((a) => l.areas[a.id]!);
+    for (let i = 1; i < order.length; i++) {
+      const [a, b] = [order[i - 1]!, order[i]!];
+      expect(b.y > a.y + 1 || (Math.abs(b.y - a.y) <= 1 && b.x > a.x)).toBe(true);
+    }
+    for (const n of long.nodes) {
+      const b = boxAt(long, l, n.id)!;
+      const a = l.areas[n.area]!;
+      expect(b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h).toBe(true);
+    }
+  });
+
+  it('routes the arrows between rows around every box, each on a line of its own', async () => {
+    const l = await layoutMap(long);
+    const s = scoreLayout(long, l, linksOf(long));
+    expect(s.under).toBe(0);
+    expect(s.stacked).toBe(0);
+    for (const e of long.edges) {
+      const r = l.routes?.[`e:${e.id}`];
+      expect(r, e.id).toBeDefined();
+      // Straight runs only.
+      for (let i = 1; i < r!.points.length; i++) {
+        const [p, q] = [r!.points[i - 1]!, r!.points[i]!];
+        expect(Math.abs(p[0] - q[0]) < 1 || Math.abs(p[1] - q[1]) < 1).toBe(true);
+      }
+    }
+  });
+
+  it('is no candidate for a map that fits on one row', async () => {
+    const l = await chooseLayout(care, []);
+    expect(l.chosen!.scores.chapters).toBeUndefined();
+  });
+
+  it('always wraps the same way, and keeps its boxes and arrows when an answer adds to it', async () => {
+    const a = await layoutMap(long);
+    const b = await layoutMap(long);
+    expect(b.areas).toEqual(a.areas);
+    expect(b.routes).toEqual(a.routes);
+    const r = parseMap({ ...long, nodes: [...long.nodes, { id: 'more', area: 'stage5', name: 'more', evidence: cites }], edges: [...long.edges, { id: 'more-e', from: 's5b', to: 'more', kind: 'then', label: 'then', evidence: cites }] });
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    const after = await layoutMap(r.map, [], new Set(['more', 'more-e']));
+    expect(after.chosen?.name).toBe('chapters');
+    for (const n of long.nodes) expect(boxAt(r.map, after, n.id)).toEqual(boxAt(long, a, n.id));
   });
 });

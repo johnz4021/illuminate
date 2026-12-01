@@ -133,6 +133,14 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
   for (const b of [...boxes, ...(flat ? [] : Object.values(layout.areas))]) xs.push(b.x, b.x + b.w), ys.push(b.y, b.y + b.h);
   for (const { n, y } of boxes) if (stageAt.has(n.id)) ys.push(y - 26);
   for (const g of geometry.values()) for (const p of samplePath(g.d, 12)) xs.push(p.x), ys.push(p.y);
+  // And every label with its words, which can sit past the end of its arrow's line (on one down the map's side).
+  for (const l of inputs) {
+    const at = placed[l.id];
+    if (at === 'dot' || (at && 'dot' in at)) continue;
+    const p = at ?? l.at;
+    xs.push(p.x - l.w / 2, p.x + l.w / 2);
+    ys.push(p.y - LABEL_H / 2, p.y + LABEL_H / 2);
+  }
   const minX = Math.min(...xs) - PAD;
   const minY = Math.min(...ys) - PAD;
   const width = Math.max(...xs) - minX + PAD;

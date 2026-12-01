@@ -5,6 +5,7 @@
 // What answers added is laid out around the map as it was first drawn, so the boxes someone already knows never move:
 // additions to an existing area go in rows below its steps, new areas go to the right.
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
+import { layoutChapters } from './chapters';
 import { scoreLayout, type LayoutScore } from './score';
 import type { CodeMap } from './types';
 
@@ -33,7 +34,7 @@ export type Layout = {
 };
 
 /** The candidate layouts for an area map: areas in columns (`layoutWhole`), or routed in one pass, down or across. */
-export type LayoutName = 'columns' | 'routed-down' | 'routed-right';
+export type LayoutName = 'columns' | 'routed-down' | 'routed-right' | 'chapters';
 
 export type Point = [number, number];
 /**
@@ -855,11 +856,23 @@ export async function chooseLayout(map: CodeMap, extra: readonly ExtraEdge[]): P
     }
   }
   const scores: Partial<Record<LayoutName, LayoutScore>> = {};
-  let best = candidates[0]!;
-  for (const c of candidates) {
-    scores[c[0]] = scoreLayout(map, c[1], labelled);
-    if (scores[c[0]]!.score < scores[best[0]]!.score) best = c;
+  for (const [name, l] of candidates) scores[name] = scoreLayout(map, l, labelled);
+  // A long map, one no layout fits on a laptop without shrinking, is also wrapped onto rows (`chapters.ts`), from the
+  // left-to-right one. A map that already fits keeps its shape.
+  const across = candidates.find(([name]) => name === 'routed-right')?.[1];
+  if (across && Math.max(...Object.values(scores).map((s) => s.fit)) < 1) {
+    try {
+      const wrapped = await layoutChapters(map, links(map, extra), extra, across, (sub, ex) => layoutRouted(sub, ex, 'RIGHT'));
+      if (wrapped) {
+        candidates.push(['chapters', wrapped]);
+        scores.chapters = scoreLayout(map, wrapped, labelled);
+      }
+    } catch {
+      // As with the others: not a candidate.
+    }
   }
+  let best = candidates[0]!;
+  for (const c of candidates) if (scores[c[0]]!.score < scores[best[0]]!.score) best = c;
   return { ...best[1], chosen: { name: best[0], scores } };
 }
 
