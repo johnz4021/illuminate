@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { Agent, AgentRequest } from '../src/agent';
 import { MAP_SCHEMA, QUICK_ANSWER_SCHEMA } from '../src/schemas';
 import { startServer } from '../src/server';
+import { CODEX } from '../src/host';
 
 const fixture = (p: string) => fileURLToPath(new URL(`../../core/test/fixtures/${p}`, import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'illuminate-preview-'));
@@ -169,8 +170,8 @@ const agent: Agent = async (req) => {
 
 const cleanUp = () => rmSync(root, { recursive: true, force: true });
 // No autoStop here (a preview stays up for UI work), but the page's Stop button still ends it.
-// PREVIEW_AGENT=codex shows the page as it is in Codex: questions are asked in the Codex chat, not on the page.
-const page = process.env.PREVIEW_AGENT === 'codex' ? { name: 'Codex', asks: 'chat' as const } : undefined;
+// PREVIEW_AGENT=codex shows the page as it is in Codex with no paired chat: questions are asked in the Codex chat.
+const page = process.env.PREVIEW_AGENT === 'codex' ? CODEX.page : undefined;
 const server = await startServer({ root, port: Number(process.env.PORT ?? 4318), agent, page, onStop: () => { cleanUp(); process.exit(0); } });
 const id = server.startMap(process.env.PREVIEW_QUESTION ?? 'What happens when a patient converts? Does the welcome email go out?');
 console.log(`\nilluminate preview (scripted Claude, no model calls) on a copy of the care app:\n\n  ${server.pageUrl(id)}\n`);

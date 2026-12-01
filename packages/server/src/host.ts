@@ -1,14 +1,16 @@
-// Which coding agent is doing illuminate's model work through the channel, and what that changes. Claude Code and
-// Codex both start `illume channel` as an MCP server, and open the map in the person's default browser:
-// - Claude Code moves a tool call that runs past two minutes to the background and wakes the session when it returns,
-//   so a listening call carries questions asked on the map into the session.
-// - Codex can queue a fresh turn for work started on the page. Without pairing it uses the chat and illuminate_ask.
-//   Each tool wait returns within 40 seconds and long requests come in parts.
+// Which coding agent is doing illuminate's model work through the channel. Claude Code and Codex both start
+// `illume channel` as an MCP server; how each one works there lives in its own file under `hosts/`
+// (claude-code.ts, codex.ts), and this is the one place that tells them apart.
 // Codex's MCP client names itself "codex-mcp-client" in the initialize request (openai/codex, `codex-rs`).
+import { CLAUDE_CODE } from './hosts/claude-code';
+import { CODEX, CODEX_CLIENT } from './hosts/codex';
 import type { PageAgent } from './server';
+
+export { CLAUDE_CODE, CODEX, CODEX_CLIENT };
 
 export type HostId = 'claude-code' | 'codex';
 
+/** What the bridge and the map page are told about the agent. */
 export type AgentHost = {
   id: HostId;
   /** The agent's name, as the person knows it. */
@@ -29,35 +31,12 @@ export type AgentHost = {
   waitMs: number;
 };
 
-export const CODEX_CLIENT = 'codex-mcp-client';
+/** Which agent is behind an MCP client, from the client info it sent when it connected (Claude Code until then). */
+export function hostIdOf(client: { name?: string } | undefined): HostId {
+  return client?.name === CODEX_CLIENT ? 'codex' : 'claude-code';
+}
 
-export const CLAUDE_CODE: AgentHost = {
-  id: 'claude-code',
-  name: 'Claude Code',
-  page: { name: 'Claude', asks: 'page' },
-  claimed: 'Claude Code is working on this in your terminal',
-  waiting: 'Waiting for Claude Code to pick this up',
-  notPickedUp: 'Claude Code isn\'t listening to the map right now. In your Claude Code session, say "listen to illuminate", and it will pick this up.',
-  neverPickedUp: 'Claude Code never picked this up, so nothing was answered. Its session may have closed. In Claude Code, say "listen to illuminate", then ask again.',
-  nudgeMs: 30_000,
-  waitMs: 90_000,
-};
-
-export const CODEX: AgentHost = {
-  id: 'codex',
-  name: 'Codex',
-  page: { name: 'Codex', asks: 'chat' },
-  claimed: 'Codex is working on this in the Codex chat',
-  waiting: 'Waiting for Codex to pick this up',
-  // Fallback when the connection has no paired queue.
-  notPickedUp: 'Codex can\'t see work started on this page. In the Codex chat, say "carry on with illuminate", and it will pick this up.',
-  neverPickedUp: 'Codex never picked this up, so nothing was answered. Ask in the Codex chat instead.',
-  nudgeMs: 1_500,
-  // Codex's documented default tool timeout is 60 s; progress doesn't extend it.
-  waitMs: 40_000,
-};
-
-/** The agent behind an MCP client, from the client info it sent when it connected. */
+/** The agent's settings, before anything about this connection (a paired Codex chat) changes them. */
 export function hostOf(client: { name?: string } | undefined): AgentHost {
-  return client?.name === CODEX_CLIENT ? CODEX : CLAUDE_CODE;
+  return hostIdOf(client) === 'codex' ? CODEX : CLAUDE_CODE;
 }

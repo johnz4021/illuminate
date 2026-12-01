@@ -22,9 +22,14 @@ import { createStore, type MapMeta, type SavedFix, type StoredMap } from './stor
 export type JobKind = 'make' | 'ask';
 /**
  * Who does the model work, as the page shows it: `name` in "… is working", and where questions are asked. `page`: in
- * the map's own question box. `chat`: in the unpaired Codex chat, which then asks illuminate.
+ * the map's own question box. `chat`: in the agent's chat, which then asks illuminate.
  */
-export type PageAgent = { name: string; asks: 'page' | 'chat' };
+export type PageAgent = {
+  name: string;
+  asks: 'page' | 'chat';
+  /** The agent also takes questions in its own chat (Codex), so the page tells illuminate what is selected on it. */
+  sharesSelection?: boolean;
+};
 /** What a map page last reported: what is selected on it, and the walkthrough stop on screen. */
 export type PageSelection = { selection: Selection; step: string | null; at: number };
 export type JobState = { kind: JobKind; question: string; progress: string[] };

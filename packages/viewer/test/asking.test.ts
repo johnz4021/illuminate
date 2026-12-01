@@ -4,7 +4,7 @@ import { DEFAULT_AGENT, answersOnPage, asksInChat, chatHint, needsPage, selectio
 import { emptySel, type FixState } from '../src/state';
 import type { Answer } from '../src/types';
 
-const codex = { name: 'Codex', asks: 'chat' as const };
+const codex = { name: 'Codex', asks: 'chat' as const, sharesSelection: true };
 
 describe('asking about the map', () => {
   it('takes questions on the page unless the agent asks in its chat', () => {
@@ -13,7 +13,7 @@ describe('asking about the map', () => {
   });
 
   it('keeps a live pairing when an earlier page load arrives late', () => {
-    const paired = { name: 'Codex', asks: 'page' as const };
+    const paired = { name: 'Codex', asks: 'page' as const, sharesSelection: true };
     expect(updatedAgent(codex, paired)).toEqual(paired);
     expect(updatedAgent(paired, codex)).toEqual(paired);
   });

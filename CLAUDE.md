@@ -36,6 +36,10 @@ artifact (link in both).
 - **Plain English in anything a person reads.** Jargon belongs in the code tab and in engineering detail.
 - TypeScript strict, with `noUncheckedIndexedAccess`. Vitest. Pin dependency versions exactly.
 - **Don't guess Agent SDK or Claude Code APIs** (channels, MCP Apps, hooks). Check the docs first.
+- **Each agent's behaviour lives in its own file.** What differs between Claude Code and Codex (how work reaches the
+  agent between turns, its tools, what it is told) is in `packages/server/src/hosts/` (`claude-code.ts`, `codex.ts`),
+  and only `host.ts` tells them apart. `channel.ts` and the viewer never ask which agent is connected: the channel asks
+  its host adapter, and the page is told what it needs (`asks`, `sharesSelection`). `test/hosts.test.ts` checks this.
 
 ## Commands
 
@@ -206,7 +210,12 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   first and fits additions around it (rows below in existing areas, new areas to the right), so known boxes never move.
   On a routed layout the arrows it had keep their routes (moved down with their areas when both ends moved alike;
   otherwise drawn as curves), and the new arrows are curves.
-- **Channel** (`channel.ts`, `bridge.ts`; `illume channel`): illuminate as a Claude Code channel, an MCP server over
+- **Hosts** (`server/src/hosts/`): `common.ts` has the tools both agents get (`SHARED_TOOLS`) and `HostAdapter`, what
+  an agent's file provides: its settings, its tools, how new work reaches it between turns (`announce`), its own tool
+  calls, and what it is told at each point. `channel.ts` makes one adapter per agent and picks one per call from the
+  client's name (`hostIdOf` in `host.ts`). The instructions text is one for both, since it is sent before the client is
+  known: the shared part in `channel.ts`, then each agent's headed part from its file.
+- **Channel** (`channel.ts`, `bridge.ts`, `hosts/claude-code.ts`; `illume channel`): illuminate as a Claude Code channel, an MCP server over
   stdio that runs the local server with a bridge `Agent`, so the user's own Claude Code session does the model work. A
   request goes to a tool call that is waiting (`illuminate_map` and `illuminate_submit` wait for what comes next, so a
   map is made in one turn). Between turns Claude keeps an `illuminate_listen` call open: Claude Code moves a call
@@ -219,7 +228,7 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   Claude. The session's own tools are used, so read-only and the secret guard are instructions there, not enforced.
   A session started without `--dangerously-load-development-channels` drops that push without telling anyone, so a
   request nobody picks up says so on the map after 30 s and fails after 5 min (`NOT_PICKED_UP`, `NEVER_PICKED_UP`).
-- **Codex** (`channel.ts`, `host.ts`): Codex identifies itself as `codex-mcp-client` and opens maps in the
+- **Codex** (`hosts/codex.ts`, `hosts/codex-queue.ts`, `hosts/codex-reply.ts`): Codex identifies itself as `codex-mcp-client` and opens maps in the
   default browser. The skill passes the project path and the current chat ID from `printenv CODEX_THREAD_ID`
   to `illuminate_map` or `illuminate_open`. With a paired chat and a CLI that supports `codex queue`, the page
   has a question box. Between turns the bridge queues a ticket in that chat. Codex claims it with
@@ -326,7 +335,8 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   has none and never checks. Otherwise illuminate asks npm for the latest version at most once a day (cached in
   `~/.cache/illuminate/`, off with `ILLUMINATE_NO_UPDATE_CHECK` or in CI) and says a newer one at most once a day: the
   channel adds it to the first `illuminate_map` result for Claude to mention (the plugin starts it with `--via plugin`, so
-  Claude offers the two plugin commands and runs them only if the person says yes), the CLI prints it. It never updates
+  Claude offers the two plugin commands and runs them only if the person says yes; how to update is each agent's own,
+  `updateAdvice` in its `hosts/` file), the CLI prints it. It never updates
   anything itself. Claude Code's own plugin auto-update is off by default for third-party marketplaces; the README says
   how to turn it on.
 - **Fix** (`fixes.ts`): `proposeFix` records file hashes → `applyFix` writes only if they still match →

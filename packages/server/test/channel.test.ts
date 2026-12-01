@@ -383,7 +383,7 @@ describe('the channel in Codex', () => {
     expect(done.text).not.toContain('illuminate_listen');
     const url = new URL(mapUrl);
     const page = await (await fetch(`${url.origin}/api/maps/patient-converts`, { headers: { 'x-illuminate-token': url.searchParams.get('t')! } })).json() as { agent: unknown };
-    expect(page.agent).toEqual({ name: 'Codex', asks: 'chat' });
+    expect(page.agent).toEqual({ name: 'Codex', asks: 'chat', sharesSelection: true });
   });
 
   it('answers a question asked in the Codex chat about what is selected on the page, in the same turn', async () => {
@@ -442,7 +442,7 @@ describe('the channel in Codex', () => {
       const paired = await call('illuminate_open', { repo: root, map_id: 'patient-converts', thread_id: thread });
       expect(paired.text).toContain('Ask questions on the map');
       expect(opened).toEqual([mapUrl, mapUrl]);
-      expect(JSON.parse(String((await changed)[0]))).toEqual({ type: 'agent', agent: { name: 'Codex', asks: 'page' } });
+      expect(JSON.parse(String((await changed)[0]))).toEqual({ type: 'agent', agent: { name: 'Codex', asks: 'page', sharesSelection: true } });
       const api = url.origin + '/api/maps/patient-converts';
       const readMap = async () => (await fetch(api, { headers })).json() as Promise<{ agent: { asks: string }; answers: { concept: string }[] }>;
       expect((await readMap()).agent.asks).toBe('page');

@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { claudeCodeUpdateAdvice } from '../src/hosts/claude-code';
+import { codexUpdateAdvice } from '../src/hosts/codex';
 import { checkForUpdate, isNewer, updateMessage } from '../src/updates';
 
 const HOUR = 60 * 60 * 1000;
@@ -57,15 +59,15 @@ describe('update check', () => {
 
   it('says how to update the way it was installed, and never to update without asking', () => {
     const n = { current: '0.4.0', latest: '0.5.0' };
-    const plugin = updateMessage(n, 'plugin');
+    const plugin = updateMessage(n, 'plugin', claudeCodeUpdateAdvice('plugin'));
     expect(plugin).toContain('claude plugin marketplace update illuminate');
     expect(plugin).toContain('claude plugin update illuminate@illuminate');
     expect(plugin).toContain('only if they say yes');
     expect(plugin).toContain('"Plugin updated"');
-    expect(updateMessage(n, 'mcp')).toContain('README');
+    expect(updateMessage(n, 'mcp', claudeCodeUpdateAdvice('mcp'))).toContain('README');
     expect(updateMessage(n, 'cli')).toBe('A newer illuminate is out (0.5.0; this is 0.4.0). Update with: npm install -g @johnz4021/illuminate');
     // Codex: no Claude Code commands.
-    const codex = updateMessage(n, 'plugin', 'codex');
+    const codex = updateMessage(n, 'plugin', codexUpdateAdvice());
     expect(codex).toContain('README\'s Codex section');
     expect(codex).not.toContain('claude plugin');
   });

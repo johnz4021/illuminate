@@ -1,12 +1,17 @@
-// Page questions include their selection directly. Codex also uses the reported selection for chat questions.
+// Where a question about the map is asked: in the map's own question box, or in the agent's chat (`asks`). An agent
+// that takes questions in its chat (`sharesSelection`) is told what is selected here, so a question there is about it.
+// The page never asks which agent it is: the server says what it needs to know.
 import type { FixState, Sel } from './state';
 import type { Answer, PageAgent } from './types';
 
 export const DEFAULT_AGENT: PageAgent = { name: 'Claude', asks: 'page' };
 
-/** Pairing lasts for this connection. An HTTP response sent before pairing can arrive after the socket update. */
+/**
+ * Once questions are taken on the page they stay there for this connection: an HTTP response sent before the agent
+ * paired can arrive after the socket said so, and mustn't send questions back to the chat.
+ */
 export function updatedAgent(current: PageAgent, incoming?: PageAgent): PageAgent {
-  return current.name === 'Codex' && current.asks === 'page' ? current : incoming ?? current;
+  return current.asks === 'page' && incoming?.asks === 'chat' ? current : incoming ?? current;
 }
 
 export const asksInChat = (agent: PageAgent): boolean => agent.asks === 'chat';
@@ -23,9 +28,9 @@ export function chatHint(agent: PageAgent, selected: number, step: string | null
   };
 }
 
-/** What the page tells illuminate about itself, or null for hosts that take questions only on the page. */
+/** What the page tells illuminate about itself, or null when questions are only asked on the page. */
 export function selectionReport(agent: PageAgent, selection: Sel, step: string | null): { selection: Sel; step: string | null } | null {
-  return agent.name === 'Codex' || asksInChat(agent) ? { selection, step } : null;
+  return agent.sharesSelection || asksInChat(agent) ? { selection, step } : null;
 }
 
 /**

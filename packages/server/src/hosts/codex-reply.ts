@@ -4,7 +4,7 @@
 // Codex is told to post it unchanged; that is an instruction, not something illuminate can enforce.
 import * as path from 'node:path';
 import { codeForNotes, type CodeBlock } from '@illuminate/core';
-import type { Answer } from './explainer';
+import type { Answer } from '../explainer';
 
 /** Lines kept around the noted lines of a block, and the most lines one block shows in the chat. */
 const AROUND = 3;

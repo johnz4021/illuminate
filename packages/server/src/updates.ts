@@ -78,22 +78,13 @@ export async function checkForUpdate(o: UpdateCheckOptions = {}): Promise<Newer 
 /** How illuminate was installed, which decides how to update it. */
 export type InstalledVia = 'plugin' | 'mcp' | 'cli';
 
-/** What Claude is told (in the channel) or what the terminal shows (the CLI). */
-export function updateMessage(n: Newer, via: InstalledVia, agent: 'claude-code' | 'codex' = 'claude-code'): string {
+/**
+ * What the terminal shows (the CLI), or what the agent is told in the channel, where how to update depends on the agent
+ * and how illuminate was added to it (`advice`, from its file under `hosts/`).
+ */
+export function updateMessage(n: Newer, via: InstalledVia, advice = ''): string {
   const out = `A newer illuminate is out (${n.latest}; this is ${n.current}).`;
   if (via === 'cli') return `${out} Update with: npm install -g ${PACKAGE}`;
   const tell = 'Mention it to the person in one sentence after what you tell them about the map.';
-  if (agent === 'codex') {
-    return `${out} ${tell} How to update depends on how they added illuminate to Codex; the README's Codex section says how. Don't change their setup yourself.`;
-  }
-  if (via === 'mcp') {
-    return `${out} ${tell} They added illuminate with \`claude mcp add\`: restarting Claude Code gets the new version if that command uses \`@johnz4021/illuminate@latest\`; otherwise point them at the README's setup without the plugin. Don't change their setup yourself.`;
-  }
-  return [
-    out,
-    tell,
-    'If Claude Code already said "Plugin updated" for illuminate, they only need to restart Claude Code.',
-    'Otherwise offer to run `claude plugin marketplace update illuminate` and then `claude plugin update illuminate@illuminate` for them; run them only if they say yes, then they restart Claude Code.',
-    'Also say that turning on auto-update (/plugin, then Marketplaces, illuminate, Enable auto-update) does this by itself next time.',
-  ].join(' ');
+  return [out, tell, advice].filter(Boolean).join(' ');
 }
