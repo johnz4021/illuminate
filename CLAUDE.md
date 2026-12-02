@@ -243,15 +243,15 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   request nobody picks up says so on the map after 30 s and fails after 5 min (`NOT_PICKED_UP`, `NEVER_PICKED_UP`).
 - **Codex** (`hosts/codex.ts`, `hosts/codex-queue.ts`, `hosts/codex-reply.ts`): Codex identifies itself as `codex-mcp-client` and opens maps in the
   default browser. The skill passes the project path and the current chat ID from `printenv CODEX_THREAD_ID`
-  to `illuminate_map` or `illuminate_open`. With a paired chat and a CLI that supports `codex queue`, the page
+  to `illuminate_map` or `illuminate_open`. With a paired chat, the page
   has a question box. Between turns the bridge queues a ticket in that chat. Codex claims it with
   `illuminate_next`, submits its work, and the checked answer appears on the map. Pairing later updates open
   pages over their WebSockets, keeping their URLs and running jobs. Opening or making a map from another chat on the same connection directs future page questions there.
-  Chat questions work with or without pairing. Without pairing, the page directs the person to the chat. `illuminate_ask` uses the map URL or the most
+  Chat questions work with or without pairing. A chat is paired only if its Codex is 0.149.0 or later (`QUEUE_SINCE`, read from the version Codex gives when it connects: an older chat leaves a queued turn waiting forever) and a CLI with `codex queue` is found (the Codex that started illuminate, found through its parent processes, else PATH's, else the ChatGPT app's on macOS). Without pairing, the page directs the person to the chat, and says why when they can change it (`whyChat`: their Codex is too old, or none new enough was found); a new-map offer there is asked for in the chat too, since nothing would pick up work started on the page. `illuminate_ask` uses the map URL or the most
   recently used map, including the selection or walkthrough step reported by the page. `chatReply` returns the
-  checked answer and cited lines for Codex to post there. Fix approvals and new-map offers stay on the page.
+  checked answer and cited lines for Codex to post there. Fix approvals stay on the page.
   Codex has no background listening call. Tool waits return within 40 s, and requests over 28k characters
-  come in parts through `illuminate_more`. `PREVIEW_AGENT=codex npm run preview` shows the unpaired page.
+  come in parts through `illuminate_more`. `PREVIEW_AGENT=codex npm run preview` shows the unpaired page, `PREVIEW_AGENT=codex-old` the page for a Codex too old.
 - **Proposals** (`Proposal` in `core/src/format.ts`, `asProposal` in `core/src/check.ts`): asked how something would
   change, Claude draws the code as it is and the change on top (`PROPOSAL_RULES` in `prompts.ts`). An addition is
   `pending` until the facts show its `symbol`, call, request or import, then `done` and simply confirmed; a change or

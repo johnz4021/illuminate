@@ -176,8 +176,8 @@ recently opened or made a map, and the checked answer appears on the map. If Cod
 its current turn finishes; if the page keeps waiting, say “carry on with illuminate” in that chat. You can also ask in
 the Codex chat (select a box or a walkthrough step first to ask about it), and Codex posts the checked reply there.
 
-Asking on the map needs a Codex CLI that has `codex queue` (check with `codex help queue`). On macOS, illuminate also
-uses the one bundled with the ChatGPT desktop app, which has it. Without it, the map tells you to ask in the Codex chat.
+Asking on the map needs Codex 0.149.0 or later (check with `codex --version`). With an older Codex, the map says so,
+and you ask about it in the Codex chat until you update.
 
 Differences from Claude Code:
 - Codex cuts off a tool call after a minute by default (`tool_timeout_sec`), so illuminate's calls return within about 40

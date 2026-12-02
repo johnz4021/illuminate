@@ -145,6 +145,8 @@ export type ChannelKit = {
   keepAlive(extra: Extra): () => void;
   /** Sends the MCP client a notification. */
   notify(n: ServerNotification): Promise<void>;
+  /** The name and version the MCP client gave when it connected. */
+  client(): { name?: string; version?: string } | undefined;
 };
 
 /** One agent's behaviour in the channel. */

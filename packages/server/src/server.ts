@@ -29,6 +29,8 @@ export type PageAgent = {
   asks: 'page' | 'chat';
   /** The agent also takes questions in its own chat (Codex), so the page tells illuminate what is selected on it. */
   sharesSelection?: boolean;
+  /** Why questions go to the chat, when the person can change it (their Codex is too old to be asked from the page). */
+  whyChat?: string;
 };
 /** What a map page last reported: what is selected on it, and the walkthrough stop on screen. */
 export type PageSelection = { selection: Selection; step: string | null; at: number };

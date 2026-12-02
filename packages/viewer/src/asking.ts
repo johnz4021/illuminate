@@ -7,19 +7,24 @@ import type { Answer, PageAgent } from './types';
 export const DEFAULT_AGENT: PageAgent = { name: 'Claude', asks: 'page' };
 
 /**
- * Once questions are taken on the page they stay there for this connection: an HTTP response sent before the agent
- * paired can arrive after the socket said so, and mustn't send questions back to the chat.
+ * Once the server has said questions are taken on the page they stay there for this connection: an HTTP response sent
+ * before the agent paired can arrive after the socket said so, and mustn't send questions back to the chat. The
+ * page's own default (`DEFAULT_AGENT`, before the server has said anything) always gives way.
  */
 export function updatedAgent(current: PageAgent, incoming?: PageAgent): PageAgent {
-  return current.asks === 'page' && incoming?.asks === 'chat' ? current : incoming ?? current;
+  return current !== DEFAULT_AGENT && current.asks === 'page' && incoming?.asks === 'chat' ? current : incoming ?? current;
 }
 
 export const asksInChat = (agent: PageAgent): boolean => agent.asks === 'chat';
 
-/** What the question box says in place of taking a question, when questions are asked in the agent's chat. */
-export function chatHint(agent: PageAgent, selected: number, step: string | null): { title: string; detail: string } {
+/**
+ * What the question box says in place of taking a question, when questions are asked in the agent's chat, and why,
+ * when the person can change it (their agent is too old to be asked from the page).
+ */
+export function chatHint(agent: PageAgent, selected: number, step: string | null): { title: string; detail: string; why?: string } {
   return {
     title: `Ask in the ${agent.name} chat`,
+    ...(agent.whyChat ? { why: agent.whyChat } : {}),
     detail: selected
       ? `${agent.name} will see what you selected here.`
       : step

@@ -30,9 +30,8 @@ There's no API key to set up: illuminate uses the agent's own session and sign-i
 2. Run `codex plugin marketplace add johnz4021/illuminate`, then `codex plugin add illuminate@illuminate`. If
    `codex plugin` isn't a command, tell them, and suggest updating Codex.
 3. Run `codex plugin list` and check illuminate@illuminate shows "installed, enabled".
-4. Run `codex help queue`, and on macOS also
-   `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex help queue`. If neither works, tell them they'll
-   ask about a map in the Codex chat rather than on the map itself.
+4. Run `codex --version`. If it's older than 0.149.0, tell them asking on the map needs Codex 0.149.0 or later, and
+   that until they update Codex they'll ask about a map in the Codex chat rather than on the map itself.
 5. Tell them to restart Codex, then type `@`, choose illuminate, and ask a question about the repo they're in (suggest
    one, such as "What happens when a user signs up?"). A map opens in their browser after about a minute.
 
@@ -65,7 +64,7 @@ There's no API key to set up: illuminate uses the agent's own session and sign-i
 
 ### In Codex
 
-- **The map says to ask in the Codex chat:** asking on the map needs a Codex CLI with `codex queue` (check with
-  `codex help queue`; on macOS illuminate also uses the one in the ChatGPT app), and a chat that opened or made the
-  map. Without them, ask about the map in the Codex chat; Codex posts the checked reply there.
+- **The map says to ask in the Codex chat:** asking on the map needs Codex 0.149.0 or later (check with
+  `codex --version`), and a chat that opened or made the map. The map says which is missing. Until then, ask about
+  the map in the Codex chat; Codex posts the checked reply there.
 - **A question on the map keeps waiting:** say "carry on with illuminate" in the Codex chat that opened the map.

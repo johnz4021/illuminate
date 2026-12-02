@@ -211,6 +211,7 @@ export function createChannel(o: ChannelOptions) {
     whatNext,
     keepAlive,
     notify: (n) => mcp.notification(n),
+    client: () => mcp.getClientVersion(),
   };
   hosts = {
     'claude-code': createClaudeCode(kit, { listenMs: o.listenMs ?? 25 * 60_000, quietListens: o.quietListens ?? 5 }),

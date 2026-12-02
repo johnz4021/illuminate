@@ -104,6 +104,7 @@ export function ChatAsk({ map, agent, selection, step, onRemove }: { map: CodeMa
         </span>
       ))}
       <p className="chat-hint"><strong>{hint.title}</strong> <span className="muted">{hint.detail}</span></p>
+      {hint.why && <p className="chat-why muted small">{hint.why}</p>}
     </div>
   );
 }

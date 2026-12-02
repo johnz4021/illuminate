@@ -5,6 +5,7 @@
 // closed conversation: history.tsx.)
 import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
 import { pageUrl } from './api';
+import { asksInChat } from './asking';
 import { AnswerCode, ItemCode, useCodeShown, useDiffShown } from './code';
 import { ScreenView, screenOf } from './screen';
 import { Markdown } from './markdown';
@@ -12,7 +13,7 @@ import { splitStep } from './step';
 import { followTarget, latestBelow } from './follow';
 import { loopCycle } from './layout';
 import { layersOf, type Action, type FixState, type State } from './state';
-import type { Answer, CheckReport, ClaimCheck, CodeMap } from './types';
+import type { Answer, CheckReport, ClaimCheck, CodeMap, PageAgent } from './types';
 
 const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
 
@@ -291,7 +292,7 @@ function Turn({ answer: a, state: s, dispatch, onFix, onFocus, onOffer }: { answ
     <article className="turn">
       <You question={a.question} about={about || undefined} />
       {a.offer ? (
-        <OfferCard answer={a} busy={!!s.job} agentName={s.agent.name} onOffer={onOffer} />
+        <OfferCard answer={a} busy={!!s.job} agent={s.agent} onOffer={onOffer} />
       ) : (
         <section className={cls('card', 'reply', lit && 'card-focus')}>
           <div className="reply-meta">
@@ -337,7 +338,8 @@ function Turn({ answer: a, state: s, dispatch, onFix, onFocus, onOffer }: { answ
 }
 
 /** "This looks like a different part of the app": a new map for it (or the one that already covers it), or words. */
-function OfferCard({ answer, busy, agentName, onOffer }: { answer: Answer; busy: boolean; agentName: string; onOffer: (answerId: string, choice: 'map' | 'words') => void }) {
+// When questions are asked in the agent's chat, nothing would pick up work started here, so the new map is asked for there.
+function OfferCard({ answer, busy, agent, onOffer }: { answer: Answer; busy: boolean; agent: PageAgent; onOffer: (answerId: string, choice: 'map' | 'words') => void }) {
   const o = answer.offer!;
   if (o.status === 'mapped') {
     return (
@@ -354,11 +356,19 @@ function OfferCard({ answer, busy, agentName, onOffer }: { answer: Answer; busy:
     <Card eyebrow="A different part of the app" tone="ai">
       <p>This is about a different part of the app than this map shows.</p>
       {o.existing && <p>There's already a map for it: “{o.existing.question}”.</p>}
-      <div className="btns">
-        {o.existing && <a className="btn primary" href={pageUrl(o.existing.id)}>Open that map</a>}
-        <button className={o.existing ? 'btn' : 'btn primary'} onClick={() => onOffer(answer.id, 'map')}>Make a new map for this</button>
-        <button className="btn" disabled={busy} onClick={() => onOffer(answer.id, 'words')} title={busy ? `${agentName} is still working on this map` : undefined}>Just answer in words</button>
-      </div>
+      {asksInChat(agent) ? (
+        <>
+          {o.existing && <div className="btns"><a className="btn primary" href={pageUrl(o.existing.id)}>Open that map</a></div>}
+          {/* Why, when there's a reason to give, is said in the question box below. */}
+          <p className="chat-hint"><strong>To map it, ask for a new map in the {agent.name} chat.</strong></p>
+        </>
+      ) : (
+        <div className="btns">
+          {o.existing && <a className="btn primary" href={pageUrl(o.existing.id)}>Open that map</a>}
+          <button className={o.existing ? 'btn' : 'btn primary'} onClick={() => onOffer(answer.id, 'map')}>Make a new map for this</button>
+          <button className="btn" disabled={busy} onClick={() => onOffer(answer.id, 'words')} title={busy ? `${agent.name} is still working on this map` : undefined}>Just answer in words</button>
+        </div>
+      )}
     </Card>
   );
 }

@@ -5,7 +5,8 @@
 //   turn (`codex queue`, codex-queue.ts) carrying a ticket that `illuminate_next` claims. That is the job
 //   `illuminate_listen` does in Claude Code, which Codex can't do: it has no background calls and drops notifications
 //   it doesn't know. A later chat that opens or makes a map takes the pairing over;
-// - without pairing (no chat id, or a Codex CLI without `queue`), the person asks in the chat, `illuminate_ask` takes
+// - without pairing (no chat id, a Codex too old to take queued turns, or no CLI with `queue` found), the person asks
+//   in the chat, and the page says why when they can change it (`whyChat`); `illuminate_ask` takes
 //   what is selected on the page, and the checked reply comes back for Codex to post there (codex-reply.ts). A paired
 //   chat can ask that way too;
 // - no call waits longer than about 40 s (Codex's tool timeout), and `illuminate_next` is how Codex carries on waiting;
@@ -15,7 +16,7 @@ import type { BridgeRequest } from '../bridge';
 import type { AgentHost } from '../host';
 import type { IlluminateServer } from '../server';
 import { browserLink, local, requestText, TELL_ABOUT_MAP, text, withHostTools, type ChannelKit, type Extra, type HostAdapter, type ToolDef } from './common';
-import { findQueueCommand, queueRequest } from './codex-queue';
+import { findQueueCommand, QUEUE_SINCE, queueRequest, takesQueuedTurns } from './codex-queue';
 import { chatReply } from './codex-reply';
 
 export const CODEX_CLIENT = 'codex-mcp-client';
@@ -131,6 +132,10 @@ export function partsOf(t: string, max: number): string[] {
 export const codexUpdateAdvice = () =>
   'How to update depends on how they added illuminate to Codex; the README\'s Codex section says how. Don\'t change their setup yourself.';
 
+/** What the page says when the chat's Codex is too old to be sent questions from it. */
+export const tooOldOnPage = (version: string) =>
+  `Asking on the map needs Codex ${QUEUE_SINCE} or later, and this is Codex ${version}. Update Codex and restart it to ask here.`;
+
 export type QueueClient = { findCommand: typeof findQueueCommand; send: typeof queueRequest };
 
 const CHAT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -140,12 +145,44 @@ export function createCodex(kit: ChannelKit, o: { partChars: number; queue?: Que
   /** The paired chat, and the Codex CLI that queues turns in it. */
   let queue: { command: string; thread: string } | null = null;
   let queueCommand: Promise<string | null> | undefined;
+  /** No CLI with `codex queue` was found when a chat asked to pair. */
+  let noQueueCommand = false;
   /** Tickets name this process, so one from another illuminate (an earlier run) is never mistaken for one of ours. */
   const instance = randomUUID();
   /** Requests that came in parts, and the next part to hand over. */
   const parts = new Map<string, { parts: string[]; next: number }>();
 
-  const settings = () => (queue ? PAIRED : CODEX);
+  /** The version of a Codex too old to be sent questions from the map, or null. */
+  const tooOld = (): string | null => {
+    const version = kit.client()?.version;
+    return version && takesQueuedTurns(version) === false ? version : null;
+  };
+
+  /** Why the page can't send questions to the chat, when it is something the person can change. */
+  function whyChat(): { page: string; agent: string; notPickedUp: string } | null {
+    const old = tooOld();
+    if (old) {
+      return {
+        page: tooOldOnPage(old),
+        agent: `Their Codex is ${old}, and asking on the map needs Codex ${QUEUE_SINCE} or later. Tell them that in a sentence: until they update Codex and restart it, they ask about the map here in the chat.`,
+        notPickedUp: `Codex ${old} can't be sent work from this page: that needs Codex ${QUEUE_SINCE} or later. Update Codex and restart it, or in the Codex chat say "carry on with illuminate".`,
+      };
+    }
+    if (noQueueCommand) {
+      return {
+        page: `illuminate couldn't find Codex ${QUEUE_SINCE} or later on this machine to pass questions from here to the chat.`,
+        agent: `illuminate couldn't find Codex ${QUEUE_SINCE} or later on this machine, so questions can't be asked on the map. Tell them that in a sentence: until then, they ask about the map here in the chat.`,
+        notPickedUp: CODEX.notPickedUp,
+      };
+    }
+    return null;
+  }
+
+  const settings = (): AgentHost => {
+    if (queue) return PAIRED;
+    const why = whyChat();
+    return why ? { ...CODEX, page: { ...CODEX.page, whyChat: why.page }, notPickedUp: why.notPickedUp } : CODEX;
+  };
   const whereToAsk = () => queue
     ? 'Ask questions on the map. The checked answers appear there.'
     : 'Ask in the Codex chat. Call illuminate_ask for their question.';
@@ -190,19 +227,31 @@ export function createCodex(kit: ChannelKit, o: { partChars: number; queue?: Que
     return latest ? { server: latest.server, mapId: null } : null;
   }
 
-  /** The chat that opens or makes a map is the one page questions go to, when this Codex can queue turns. */
+  /** Pages already open learn where questions are asked now. */
+  const tellPages = async () => {
+    const page = settings().page;
+    await Promise.all([...kit.servers.values()].map((server) => server.then((s) => s.setPageAgent(page), () => {})));
+  };
+
+  /**
+   * The chat that opens or makes a map is the one page questions go to, when its Codex takes queued turns and a CLI
+   * that can queue them is found. A Codex too old for them is never paired: a queued turn would wait forever.
+   */
   async function pair(thread: unknown) {
-    if (typeof thread !== 'string' || !CHAT_ID.test(thread)) return;
+    if (typeof thread !== 'string' || !CHAT_ID.test(thread) || tooOld()) return;
     queueCommand ??= queueClient.findCommand();
     const command = await queueCommand;
-    if (!command || queue?.thread === thread) return;
+    if (!command) {
+      if (!noQueueCommand) {
+        noQueueCommand = true;
+        await tellPages();
+      }
+      return;
+    }
+    if (queue?.thread === thread) return;
     const alreadyPaired = !!queue;
     queue = { command, thread };
-    // Pages already open learn they can take questions now.
-    if (!alreadyPaired) {
-      const page = settings().page;
-      await Promise.all([...kit.servers.values()].map((server) => server.then((s) => s.setPageAgent(page))));
-    }
+    if (!alreadyPaired) await tellPages();
   }
 
   async function ask(args: Record<string, unknown>, extra: Extra) {
@@ -280,14 +329,16 @@ export function createCodex(kit: ChannelKit, o: { partChars: number; queue?: Que
     stillWorking: 'illuminate is still working on its side. Call illuminate_next to carry on: it waits for what comes next.',
     followUp: '',
     opening: (url) => [browserLink(url), whereToAsk()].join('\n'),
-    opened: (url) => [browserLink(url), whereToAsk()],
+    // Why the page can't take questions is said once: here, or when a map is ready (not as it starts).
+    opened: (url) => [browserLink(url), whereToAsk(), queue ? '' : whyChat()?.agent ?? ''],
     mapsListed: 200,
     mapReady: (url) => [
       url ? browserLink(url) : '',
       queue
         ? `${TELL_ABOUT_MAP} They can take the walkthrough, or select any box and ask about it there.`
         : `${TELL_ABOUT_MAP} They can take the walkthrough, or click a box or arrow on the map and ask about it here in the chat (then call illuminate_ask).`,
-    ],
+      queue ? '' : whyChat()?.agent ?? '',
+    ].filter(Boolean),
     answered(e, root, a) {
       // Asked on the map: the answer is there.
       if (queue && !e.fromChat) return 'The checked answer is on the map. Acknowledge briefly.';

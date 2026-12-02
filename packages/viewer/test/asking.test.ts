@@ -18,10 +18,16 @@ describe('asking about the map', () => {
     expect(updatedAgent(paired, codex)).toEqual(paired);
   });
 
+  it('takes the server\'s word over the page\'s own default, so an unpaired Codex page asks in the chat', () => {
+    expect(updatedAgent(DEFAULT_AGENT, codex)).toEqual(codex);
+  });
+
   it('points to the chat, and says what the agent will see', () => {
     expect(chatHint(codex, 0, null)).toEqual({ title: 'Ask in the Codex chat', detail: 'Codex will see what you select here.' });
     expect(chatHint(codex, 2, null).detail).toBe('Codex will see what you selected here.');
     expect(chatHint(codex, 0, 'The announcement').detail).toBe('Codex will know you\'re on the step “The announcement”.');
+    const old = { ...codex, whyChat: 'Asking on the map needs Codex 0.149.0 or later, and this is Codex 0.139.0.' };
+    expect(chatHint(old, 0, null).why).toBe(old.whyChat);
   });
 
   it('reports the selection only when questions are asked in the chat', () => {

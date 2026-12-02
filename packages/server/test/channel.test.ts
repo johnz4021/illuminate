@@ -496,12 +496,36 @@ describe('the channel in Codex', () => {
       expect(message).toContain('Ask in the Codex chat');
       expect(message).not.toMatch(/queue/i);
       const url = new URL(message.match(/http:\/\/\S+/)![0]);
-      const page = await (await fetch(url.origin + '/api/maps', { headers: { 'x-illuminate-token': url.searchParams.get('t')! } })).json() as { agent: { asks: string } };
+      const page = await (await fetch(url.origin + '/api/maps', { headers: { 'x-illuminate-token': url.searchParams.get('t')! } })).json() as { agent: { asks: string; whyChat?: string } };
       expect(page.agent.asks).toBe('chat');
+      expect(page.agent.whyChat).toContain('couldn\'t find Codex 0.149.0 or later');
+      expect(message).toContain('couldn\'t find Codex 0.149.0 or later');
       expect(send).not.toHaveBeenCalled();
     } finally {
       await c.close();
       await fallback.close();
+    }
+  });
+
+  it('never pairs a Codex too old to take queued turns, and says which version it needs', async () => {
+    const findCommand = vi.fn(async () => 'fake');
+    const old = createChannel({ root, port: 0, open: () => {}, queue: { findCommand, send: vi.fn() } });
+    const c = new Client({ name: CODEX_CLIENT, version: '0.139.0' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([old.mcp.connect(b), c.connect(a)]);
+      const r = await c.callTool({ name: 'illuminate_open', arguments: { thread_id: 'aaaaaaaa-1234-4321-abcd-123456789abc' } });
+      const message = (r.content as { text: string }[]).map((x) => x.text).join('\n');
+      expect(message).toContain('Ask in the Codex chat');
+      expect(message).toContain('Their Codex is 0.139.0, and asking on the map needs Codex 0.149.0 or later');
+      expect(findCommand).not.toHaveBeenCalled();
+      const url = new URL(message.match(/http:\/\/\S+/)![0]);
+      const page = await (await fetch(url.origin + '/api/maps', { headers: { 'x-illuminate-token': url.searchParams.get('t')! } })).json() as { agent: { asks: string; whyChat?: string } };
+      expect(page.agent.asks).toBe('chat');
+      expect(page.agent.whyChat).toBe('Asking on the map needs Codex 0.149.0 or later, and this is Codex 0.139.0. Update Codex and restart it to ask here.');
+    } finally {
+      await c.close();
+      await old.close();
     }
   });
 

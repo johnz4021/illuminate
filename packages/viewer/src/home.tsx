@@ -40,7 +40,10 @@ export function Home({ onStopped }: { onStopped: () => void }) {
       <p className="muted lede">Every box and arrow is checked against the code.</p>
       {asksInChat(agent) ? (
         // The agent can't be woken from the page, so a new map is asked for in its chat.
-        <p className="home-ask chat-hint"><strong>Ask for a new map in the {agent.name} chat</strong> <span className="muted">for example: “Map what happens when a user signs up.”</span></p>
+        <div className="home-ask home-chat">
+          <p className="chat-hint"><strong>Ask for a new map in the {agent.name} chat</strong> <span className="muted">for example: “Map what happens when a user signs up.”</span></p>
+          {agent.whyChat && <p className="chat-why muted small">{agent.whyChat}</p>}
+        </div>
       ) : (
         <form className="home-ask" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           <input id="question" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="What happens when a user signs up?" aria-label="Your question" autoFocus />
