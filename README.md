@@ -46,10 +46,16 @@ Call illuminate by name with your question, in any repo.
 
 `/illuminate` on its own suggests what to map in this repo.
 
-**Codex:** type `@`, choose **illuminate**, then your question.
+**Codex app:** type `@`, choose **illuminate**, then your question.
 
 ```
 @illuminate what happens when a user signs up?
+```
+
+**Codex CLI:** type `$`, choose **illuminate**, then your question (or pick it from `/skills`).
+
+```
+$illuminate what happens when a user signs up?
 ```
 
 A map opens in your browser after about a minute. Ask follow-ups on the map itself (see [On the map](#on-the-map)).
@@ -63,12 +69,12 @@ A map opens in your browser after about a minute. Ask follow-ups on the map itse
 - **Codex:** `codex plugin marketplace upgrade`, then restart Codex.
 
 When a newer version is out, illuminate mentions it with your first map, at most once a day. To find out, it asks npm
-for the latest version number of `@johnz4021/illuminate` and sends nothing else. Set `ILLUMINATE_NO_UPDATE_CHECK=1` to
+for the version numbers of `@johnz4021/illuminate` and sends nothing else. Set `ILLUMINATE_NO_UPDATE_CHECK=1` to
 turn that off.
 
 ## What you can ask
 
-Each of these is a question you'd put after `/illuminate` or `@illuminate` ([Use it](#use-it)). The screenshots below
+Each of these is a question you'd put after `/illuminate`, `@illuminate` or `$illuminate` ([Use it](#use-it)). The screenshots below
 are real maps of a small demo app (a clinic's patient system).
 
 ### 1. How something works
