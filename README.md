@@ -4,11 +4,63 @@ Ask Claude Code or Codex how your code works and get a map you can point at. You
 answer as boxes and arrows in your browser. A plain program then checks every box and arrow against the real code before
 you see it, so the map can't show something that isn't there.
 
-[Install](#install) it in Claude Code or Codex, then [use it](#use-it).
+Useful when you're in code you didn't write: a repo you've just joined, a part of the app nobody remembers, or what your
+agent just changed.
 
 ![A map of what happens when a patient converts, with the missing connection marked in red](docs/images/arch.png)
 
-Design: [Codemap v1 Design](https://claude.ai/artifact/55L8tokprGe61qtfpDXJ5h).
+*A real map of a small demo app (a clinic's patient system). The red dashed arrow is a bug illuminate found: the app
+announces that a patient converted, and nothing is listening, so the welcome email never goes out.*
+
+[Install](#install) it in Claude Code or Codex, then [use it](#use-it).
+
+## What you can ask
+
+Each of these is a question you'd ask illuminate ([how to call it](#use-it)). The screenshots are real maps of the
+demo app above.
+
+### 1. How something works
+
+> What happens when a patient converts? Does the welcome email go out?
+
+Your agent follows the flow from where it starts to where it ends, across files. If something on the way should
+connect and doesn't, the map shows it as a red dashed arrow, with the search that proves nothing is there. That is the
+map at the top of this page.
+
+### 2. What a change did
+
+> What did you just change?
+
+The map shows the code as it is now, compared with a commit (the last one, unless you name another). New is green,
+different is amber, and deleted is struck through in red. illuminate works those out itself from the two versions, and
+a switch shows the code before, after, or both.
+
+![A map of a change: a new listener in green, joined to the steps that were already there](docs/images/change.png)
+
+Good for reading what an agent did after a long task. It compares with a commit, so work you hadn't committed before
+the task counts as changed too.
+
+### 3. A user journey
+
+> Show me the user journey: what does staff go through to convert a patient?
+
+Asked what a person sees or does, your agent draws screens, actions and choices, with no code on the boxes. The main
+path runs left to right, and the other ways through branch off below it, each in its own colour. A screen can show a
+wireframe of its page, drawn from the code. Nothing has to be running.
+
+![A user journey: the main path across the top, three coloured branches below it](docs/images/journey.png)
+
+When the answer is parties taking turns (a login through Google, a payment and its webhook), you get a timeline
+instead: a lane for each party, and the steps in the order they happen.
+
+### 4. A change before it's made
+
+> How would we send the welcome email right away when a patient converts? Show me a plan.
+
+The code as it is, checked, with the proposal on top in violet. Nothing is edited. After the change is built, reopen
+the map and illuminate marks which proposed parts are now in the code.
+
+![A proposal drawn in violet on top of the code as it is](docs/images/plan.png)
 
 ## Install
 
@@ -36,259 +88,59 @@ Then restart your agent. If something goes wrong, see [If it doesn't work](INSTA
 
 ## Use it
 
-Call illuminate by name with your question, in any repo.
+Call illuminate by name with your question, in any repo:
 
-**Claude Code:** type `/illuminate` and your question.
+| Where | Type |
+| --- | --- |
+| Claude Code | `/illuminate what happens when a user signs up?` |
+| Codex app | `@`, choose **illuminate**, then your question |
+| Codex CLI | `$illuminate what happens when a user signs up?` (or pick it from `/skills`) |
 
-```
-/illuminate what happens when a user signs up?
-```
+A map opens in your browser after about a minute. In Claude Code, `/illuminate` on its own suggests what to map in
+this repo. In Codex, asking on the map needs Codex 0.149.0 or later (`codex --version`); with an older one, the map
+says so and you ask in the Codex chat instead.
 
-`/illuminate` on its own suggests what to map in this repo.
+## On the map
 
-**Codex app:** type `@`, choose **illuminate**, then your question.
+- **Take the walkthrough.** A few stops, starting with the answer to your question.
+- **Click any box or arrow** to see what it does and the code behind it, with a link that opens the file in your editor.
+- **Ask a follow-up** in the box at the bottom, or select something first and ask about that. The answer lights up the
+  part of the map it's about, and adds to the map when seeing it drawn helps, checked like the rest.
+- **Ask for a fix.** Your agent proposes one, drawn on the map next to the exact change. Nothing is edited until you
+  approve it.
 
-```
-@illuminate what happens when a user signs up?
-```
+The top bar says whether the map still matches the code ("Every part is in the code").
 
-**Codex CLI:** type `$`, choose **illuminate**, then your question (or pick it from `/skills`).
+## How it stays honest
 
-```
-$illuminate what happens when a user signs up?
-```
+Your agent writes the map; a plain program decides what's true. Before you see anything, illuminate re-reads every
+line the map cites, checks every call and request against the code, and reruns the search behind every "nothing does
+this". Anything it can't confirm is marked with a "?", never hidden. That proves each part is real code, not that the
+map covers everything, so each gap shows the search behind it for you to judge.
 
-A map opens in your browser after about a minute. Ask follow-ups on the map itself (see [On the map](#on-the-map)).
+illuminate reads your code and changes nothing, except a fix you approve. It never reads secret files (`.env`, keys),
+and listens only on your own machine.
 
 ## Updating
 
 - **Claude Code:** turn on auto-update once and it keeps illuminate current by itself: `/plugin`, then
-  **Marketplaces**, **illuminate**, **Enable auto-update**. When it fetches a new version it says "Plugin updated";
-  restart Claude Code to use it. Or update by hand (or ask Claude to), then restart:
-  `claude plugin marketplace update illuminate` and `claude plugin update illuminate@illuminate`.
+  **Marketplaces**, **illuminate**, **Enable auto-update**, and restart Claude Code when it says "Plugin updated". Or
+  update by hand (or ask Claude to), then restart: `claude plugin marketplace update illuminate` and
+  `claude plugin update illuminate@illuminate`.
 - **Codex:** `codex plugin marketplace upgrade`, then restart Codex.
+- **Added without the plugin** (`claude mcp add` or `codex mcp add`, see
+  [Without the plugin](docs/details.md#without-the-plugin)): restarting your agent gets the newest version if the
+  command uses `@johnz4021/illuminate@latest`.
 
 When a newer version is out, illuminate mentions it with your first map, at most once a day. To find out, it asks npm
 for the version numbers of `@johnz4021/illuminate` and sends nothing else. Set `ILLUMINATE_NO_UPDATE_CHECK=1` to
 turn that off.
 
-## What you can ask
+## More
 
-Each of these is a question you'd put after `/illuminate`, `@illuminate` or `$illuminate` ([Use it](#use-it)). The screenshots below
-are real maps of a small demo app (a clinic's patient system).
-
-### 1. How something works
-
-> What happens when a patient converts? Does the welcome email go out?
-
-Claude follows the flow from where it starts to where it ends, across files. If something on the way should connect
-and doesn't, the map shows it as a red dashed arrow, with the search that proves nothing is there. That is the map at
-the top of this page: the app announces the conversion, and nothing is listening.
-
-### 2. What a change did
-
-> What did you just change?
-
-The map shows the code as it is now, compared with a commit (the last one, unless you name another). What is new is
-green, what is different is amber, and what was deleted is struck through in red. illuminate works those out itself
-from the two versions. The switch at the top left shows the code before, after, or both.
-
-![A map of a change: a new listener in green, joined to the steps that were already there](docs/images/change.png)
-
-Good for reading what an agent did after a long task. It compares with a commit, so work you hadn't committed before
-the task counts as changed too.
-
-### 3. A user journey
-
-> Show me the user journey: what does staff go through to convert a patient?
-
-Asked what a person sees or does, Claude draws screens, actions and choices with no code on the boxes. The main path
-runs left to right on one line, and the other ways through (a note written instead, going back to the lists, no email
-sent) branch off below it, each in its own colour, named in a key. A screen can show a wireframe of its page, drawn
-from the code, with the part the step is about marked. Nothing has to be running.
-
-![A user journey: the main path across the top, three coloured branches below it](docs/images/journey.png)
-
-When the answer is parties taking turns (a login through Google, a payment and its webhook, a swap across two
-chains), Claude draws a timeline instead: a lane for each party, and the steps left to right in the order they happen,
-so you can see who does what when.
-
-### 4. A change before it's made
-
-> How would we send the welcome email right away when a patient converts? Show me a plan.
-
-Claude draws the code as it is, checked, with the proposal on top in violet: new boxes and arrows dashed, and what
-would change marked. Nothing is edited. After the change is built, reopen the map and illuminate marks which proposed
-parts are now in the code.
-
-![A proposal drawn in violet on top of the code as it is](docs/images/plan.png)
-
-## On the map
-
-- **Take the walkthrough.** A few stops, starting with the answer to your question.
-- **Click any box or arrow** to see what it does and the code behind it: the function itself, with the lines the map
-  relies on marked and a link that opens the file in your editor at that line.
-- **Ask a follow-up** in the box at the bottom, or select something first and ask about that. The answer lights up the
-  part of the map it's about, and when seeing it drawn helps, Claude adds it to the map, checked like the rest. When the question is about the code itself ("what's in this payload?"), the answer comes
-  with the lines that show it, each with a note.
-- **Ask for a fix.** Claude proposes one, drawn on the map next to the exact change. Nothing is edited until you
-  approve it.
-
-The top bar says whether the map still matches the code ("Every part is in the code"). The check proves each part is
-real; it doesn't prove the map covers everything.
-
-## How it runs in Claude Code
-
-illuminate runs as an MCP server in Claude Code: your session does the reading and writing, and illuminate checks every
-claim and draws the map. Questions you ask on the map go to that same session, and the answers come back to the map.
-
-Without the plugin: `claude mcp add --scope user illuminate -- npx -y @johnz4021/illuminate@latest channel` (`@latest`
-makes npx look for the newest version each time Claude Code starts illuminate; without it, npx can keep running the one
-it downloaded first). From a checkout of
-this repo instead (for working on illuminate):
-
-```
-npm i && npm run build
-claude mcp add --scope user illuminate -- node "$PWD/packages/server/bin/illuminate.mjs" channel
-```
-
-Once a map is ready, Claude keeps one `illuminate_listen` call open: after two minutes Claude Code moves it to the
-background and gives you your terminal back, and when you ask on the map it wakes the session with your question. The
-session has to stay open for that. Every 25 minutes or so the call returns and Claude quietly starts another (Claude
-Code drops a call that has been quiet for 30 minutes); after about two hours with no questions, illuminate stops
-listening. If a question on the map says Claude Code isn't listening, tell Claude "listen to illuminate". To skip
-approving each illuminate tool call, allow its tools when Claude Code asks (`mcp__plugin_illuminate_illuminate__*` from
-the plugin, `mcp__illuminate__*` otherwise).
-
-Moving long tool calls to the background is on by default; if you've turned it off (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0`),
-listening holds your terminal until you ask on the map. Starting Claude Code with
-`--dangerously-load-development-channels server:illuminate` is optional: it also pushes questions into the session
-when nothing is listening.
-
-Differences from the CLI: Claude works with your session's own tools and permissions, so the read-only tools and the
-secret-file guard of the Agent SDK session aren't enforced, only asked for. Everything shown still passes the checker,
-and fixes are still applied by illuminate only after you approve them.
-
-## How it runs in Codex
-
-As in Claude Code, your Codex session does the reading and writing, and illuminate checks every claim and draws the map.
-
-Without the plugin: `codex mcp add illuminate -- npx -y @johnz4021/illuminate@latest channel` (restart Codex to update).
-Ask for a map in the chat, for example “Map what happens when a user signs up.” illuminate opens your default browser,
-and Codex gives you the link in case the tab didn't appear.
-
-Select a box or arrow, type your question on the map, and press Send. illuminate queues a turn in the chat that most
-recently opened or made a map, and the checked answer appears on the map. If Codex is busy, the question waits until
-its current turn finishes; if the page keeps waiting, say “carry on with illuminate” in that chat. You can also ask in
-the Codex chat (select a box or a walkthrough step first to ask about it), and Codex posts the checked reply there.
-
-Asking on the map needs Codex 0.149.0 or later (check with `codex --version`). With an older Codex, the map says so,
-and you ask about it in the Codex chat until you update.
-
-Differences from Claude Code:
-- Codex cuts off a tool call after a minute by default (`tool_timeout_sec`), so illuminate's calls return within about 40
-  seconds and Codex picks up where it left off. Long requests come in parts.
-- illuminate's tools say they change nothing outside `.illuminate/` and reach nothing beyond this machine, so Codex
-  doesn't ask before each one.
-- The map's link carries illuminate's access token, so it ends up in your Codex chat history. It only works on your
-  machine, and only while illuminate is running.
-- As in Claude Code, read-only and the secret-file guard are instructions to Codex, not enforced. Everything shown still
-  passes the checker, and fixes are applied only after you approve them.
-
-## Use it from the command line (API key)
-
-```
-npm i
-npm run build                                              # the viewer
-npm run illume -- "What happens when a user signs up?" --repo /path/to/your/repo
-```
-
-It prints a link (`http://127.0.0.1:4317/m/<id>?t=<token>`) and opens it. illuminate stops on its own about 30 seconds after
-you close its last tab (never while Claude is working), or when you press Stop illuminate on the page. Maps are saved in the target repo under
-`.illuminate/maps/`; commit them to share. Other commands:
-
-```
-npm run illume -- open --repo <dir>            # maps already made in that repo
-npm run illume -- check <map-id> --repo <dir>  # re-check a saved map against the code (exit 1 if a claim fails)
-```
-
-Options: `--port <n>` (default 4317), `--no-open`, `--model <id>` (default `claude-opus-5-5`, or `ILLUMINATE_MODEL`).
-
-The published package runs the CLI too, but leaves out the Agent SDK it needs to call Claude on its own (it brings a
-whole Claude Code binary, about 250 MB, which the plugin doesn't need). Install the two together:
-`npm i -g @johnz4021/illuminate @anthropic-ai/claude-agent-sdk@0.3.296`, then `illume "<question>"`. A checkout
-already has it.
-
-Claude access: an `ANTHROPIC_API_KEY` (a logged-in Claude Code also works for your own use, but don't hand illuminate to
-others that way: Anthropic doesn't allow products on the Agent SDK to use people's claude.ai sign-in). To keep the key in a file,
-`cp .env.example .env` at the root of this checkout and fill it in; the CLI loads it, and your shell's variables win.
-
-To put `illuminate` on your PATH: `npm link -w @illuminate/server`.
-
-### From a coding agent
-
-`plugin/skills/illuminate/SKILL.md` is a skill in the standard `SKILL.md` format (the plugin installs it in Claude Code). Copy the `illuminate` folder into
-`.claude/skills/` (Claude Code), `.agents/skills/` (Codex, Gemini CLI) or `.cursor/skills/` (Cursor). Your agent then
-runs illuminate when you ask how something works, and hands you the link.
-
-### Try it without a model
-
-```
-npm run preview
-```
-
-The real server and viewer on a throwaway copy of the care-app fixture, with a scripted stand-in for Claude. Nothing
-is sent anywhere. Useful for UI work and demos.
-
-### Screens on the map
-
-When a flow starts from something you can see (a button, a form), Claude can put a picture of that screen on the box,
-with the button marked. It decides case by case; backend-only maps get none. The usual picture is a wireframe of the
-whole page, drawn from the code: its parts (top bar, sidebar, main area) with the one the step is about marked.
-Nothing has to be running for that. illuminate checks that each part really belongs to the page and that its text is
-in the code; where the parts sit is Claude's reading, so the wireframe says it is approximate. If your app is already
-running on localhost, or the repo has an HTML file, illuminate can screenshot it instead with the Chrome you already
-have, in a clean profile (pages behind a login show their login page, and Claude then falls back). illuminate never starts your app, and a screen is only shown if the checker
-can tie it to the code. Screenshots are saved under `.illuminate/screens/`.
-
-## How it works
-
-What happens behind the four kinds of map above:
-
-1. **Make a map.** A deterministic scan gives Claude a head start (entry points, routes, which requests hit which
-   routes, which tables are written). Claude explores with Read/Grep/Glob only and returns the map in a fixed format.
-2. **Check every claim.** `check()` re-reads each cited line, verifies calls, requests and imports against code facts,
-   and re-runs the search behind every "nothing does X". Claude gets up to two rounds to fix what didn't hold. Anything
-   still unconfirmed is shown with a "?", never hidden. The check proves each part is real code; it doesn't prove the
-   map covers everything, and each gap shows the search behind it so you can judge that yourself.
-3. **Explore.** The viewer draws areas, steps, labeled arrows and red dashed gaps, with a walkthrough Claude wrote. Select
-   anything and ask, as a conversation: replies are short and lead with the answer, and the map does the explaining (each reply
-   lights up what it's about). Claude explores further when the map isn't enough; what it finds is drawn only if it
-   passes the checker.
-4. **Fix from the map.** Ask for a change and Claude proposes a fix, drawn as a green dashed arrow next to the exact diff.
-   Nothing changes until you approve. Then illuminate writes exactly that change (refusing if the files changed since),
-   re-checks the map, and offers Undo.
-
-## Packages
-
-| Package | What it does |
-| --- | --- |
-| `@illuminate/facts` | What the code says, read deterministically: imports, symbols, calls, routes, table reads and writes, fetch → route links. TS/JS via oxc, Python and Go via tree-sitter. Carried over from the hackathon harness with its tests. |
-| `@illuminate/core` | The map format (`parseMap`), the checker (`check`), map edits, and read-only repo access that never reads secrets. |
-| `@illuminate/server` | The Claude map maker and explainer (Agent SDK, read-only tools, secret guard), fixes, the local HTTP/WebSocket server, and the `illume` CLI. |
-| `@illuminate/viewer` | The React Flow + ELK viewer: the map, walkthrough, answers, fixes and the input bar. |
-
-## Development
-
-```
-npm test           # every package (no model calls; Claude is scripted in tests)
-npm run typecheck
-npm run build      # the viewer bundle the server serves
-```
-
-To test Codex delivery from a built checkout: `node scripts/test-codex-queue.mjs /path/to/codex`. It runs a local Codex
-app-server in a temporary home with a scripted model, submits a question through the viewer's HTTP endpoint, and checks
-that the queued turn reaches the model and the checked answer is saved.
-
-`packages/core/test/fixtures/care-app` is the reference app: staff convert a patient, the app announces it, nothing
-listens, so the welcome email never goes out. `care-app.map.json` is the map of that question.
+[docs/details.md](docs/details.md) has the rest:
+- how illuminate runs inside Claude Code and Codex, and how to add it without the plugin;
+- the command-line version (with an API key);
+- screens on the map;
+- how a map is made and checked;
+- the packages and development.
