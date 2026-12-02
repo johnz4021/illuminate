@@ -29,6 +29,8 @@ export type AgentHost = {
   nudgeMs: number;
   /** How long a tool call waits for what comes next before handing the turn back. */
   waitMs: number;
+  /** The npm tag a release for this agent's plugin only is published under (`npm publish --tag`). */
+  releaseTag: string;
 };
 
 /** Which agent is behind an MCP client, from the client info it sent when it connected (Claude Code until then). */

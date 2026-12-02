@@ -1,8 +1,10 @@
 // Saying when a newer illuminate is out. Nothing is ever updated from here: the person (or Claude, if they say yes)
-// runs the update. The check asks the npm registry for the latest version at most once a day, sends nothing about the
+// runs the update. The check asks the npm registry for its version tags at most once a day, sends nothing about the
 // person or their code, and is remembered in ~/.cache/illuminate/update-check.json. A newer version is mentioned at
 // most once a day. Running from a checkout (no version), in CI, or with ILLUMINATE_NO_UPDATE_CHECK set, it does nothing.
 // Claude Code's own plugin auto-update can fetch a new version too; the plugin message covers that case.
+// Each agent's plugin has its own tag (`releaseTag` in its file under `hosts/`): a release for one plugin only is
+// published under that tag and leaves `latest` alone, so the newer of `latest` and the agent's tag is what it can update to.
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -16,7 +18,8 @@ const PACKAGE = '@johnz4021/illuminate';
 const DAY = 24 * 60 * 60 * 1000;
 
 export type Newer = { current: string; latest: string };
-type Cache = { checkedAt?: number; latest?: string; toldAt?: number; toldVersion?: string };
+type Tags = Record<string, string>;
+type Cache = { checkedAt?: number; tags?: Tags; toldAt?: number; toldVersion?: string };
 
 /** a.b.c compared as numbers; anything after a "-" (a prerelease) is ignored. */
 export function isNewer(latest: string, current: string): boolean {
@@ -28,14 +31,23 @@ export function isNewer(latest: string, current: string): boolean {
   return false;
 }
 
-async function fromRegistry(): Promise<string | null> {
-  const res = await fetch(`https://registry.npmjs.org/${PACKAGE.replace('/', '%2f')}/latest`, {
+/** The package's version tags (`latest`, and one per plugin), in one small request. */
+async function fromRegistry(): Promise<Tags | null> {
+  const res = await fetch(`https://registry.npmjs.org/-/package/${PACKAGE.replace('/', '%2f')}/dist-tags`, {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(3000),
   });
   if (!res.ok) return null;
-  const body = (await res.json()) as { version?: unknown };
-  return typeof body.version === 'string' ? body.version : null;
+  const body = (await res.json()) as Record<string, unknown>;
+  const tags = Object.fromEntries(Object.entries(body).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  return tags.latest ? tags : null;
+}
+
+/** The newest version this install can update to: `latest`, or its plugin's own tag when that is newer. */
+export function newestFor(tags: Tags, tag?: string): string | undefined {
+  const own = tag ? tags[tag] : undefined;
+  const latest = tags.latest;
+  return own && (!latest || isNewer(own, latest)) ? own : latest;
 }
 
 export type UpdateCheckOptions = {
@@ -43,7 +55,9 @@ export type UpdateCheckOptions = {
   now?: number;
   env?: NodeJS.ProcessEnv;
   cacheFile?: string;
-  latest?: () => Promise<string | null>;
+  /** The plugin's own npm tag (`releaseTag` in its hosts file); the CLI has none and goes by `latest`. */
+  tag?: string;
+  tags?: () => Promise<Tags | null>;
 };
 
 /**
@@ -59,11 +73,11 @@ export async function checkForUpdate(o: UpdateCheckOptions = {}): Promise<Newer 
   try {
     let cache: Cache = {};
     try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) as Cache; } catch { /* first run, or unreadable */ }
-    if (!cache.latest || cache.checkedAt === undefined || now - cache.checkedAt > DAY) {
-      const latest = await (o.latest ?? fromRegistry)();
-      cache = { ...cache, checkedAt: now, ...(latest ? { latest } : {}) };
+    if (!cache.tags || cache.checkedAt === undefined || now - cache.checkedAt > DAY) {
+      const tags = await (o.tags ?? fromRegistry)();
+      cache = { ...cache, checkedAt: now, ...(tags ? { tags } : {}) };
     }
-    const latest = cache.latest;
+    const latest = cache.tags ? newestFor(cache.tags, o.tag) : undefined;
     const newer = !!latest && isNewer(latest, current);
     const toldRecently = cache.toldVersion === latest && cache.toldAt !== undefined && now - cache.toldAt < DAY;
     if (newer && !toldRecently) cache = { ...cache, toldAt: now, toldVersion: latest };

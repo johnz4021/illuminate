@@ -50,7 +50,7 @@ There's no API key to set up: illuminate uses the agent's own session and sign-i
   Code waits. Download it once yourself in a terminal (it starts, then exits straight away):
 
   ```
-  npx -y @johnz4021/illuminate@0.5.18 channel </dev/null
+  npx -y @johnz4021/illuminate@0.5.20 channel </dev/null
   ```
 
   Then, in Claude Code, run `/mcp`, choose **plugin:illuminate:illuminate** and **Reconnect** (or restart Claude Code).

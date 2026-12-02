@@ -33,6 +33,7 @@ export const CODEX: AgentHost = {
   nudgeMs: 1_500,
   // Codex's documented default tool timeout is 60 s; progress doesn't extend it.
   waitMs: 40_000,
+  releaseTag: 'codex',
 };
 
 /** Codex once a chat is paired: questions on the page, and a queued turn may wait behind one already running. */

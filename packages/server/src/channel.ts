@@ -223,7 +223,8 @@ export function createChannel(o: ChannelOptions) {
   const updateNote = async (): Promise<string | null> => {
     if (updateChecked) return null;
     updateChecked = true;
-    const newer = await Promise.race([(o.checkUpdate ?? checkForUpdate)(), new Promise<null>((r) => setTimeout(() => r(null), 1500).unref?.())]);
+    const check = o.checkUpdate ?? (() => checkForUpdate({ tag: host().settings().releaseTag }));
+    const newer = await Promise.race([check(), new Promise<null>((r) => setTimeout(() => r(null), 1500).unref?.())]);
     const via = o.via ?? 'mcp';
     return newer ? updateMessage(newer, via, host().updateAdvice(via)) : null;
   };

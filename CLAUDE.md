@@ -83,9 +83,11 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   the `npx` command in INSTALL.md's "If it doesn't work" and the skill's troubleshooting step 5; Codex's is
   `plugin/.codex-plugin/plugin.json` (its version) and the `npx` args in `plugin/.codex-mcp.json` (Codex rejects an
   inline object). A plugin left out stays on the version it pins. A release for both: `cd release && npm publish
-  --access public`. A release for one plugin only: publish with `--tag <that plugin>` (e.g. `--tag codex`), so npm's
-  `latest` stays what every plugin can update to; otherwise the update check tells the other plugin's users about a
-  version their plugin doesn't run. Publish before pushing: the plugins come from GitHub, their server from npm.
+  --access public`. A release for one plugin only: publish with that plugin's tag (`--tag codex` or `--tag claude-code`,
+  `releaseTag` in its `hosts/` file), so npm's `latest` stays what every plugin can update to; otherwise the update
+  check tells the other plugin's users about a version their plugin doesn't run. Its own users still hear of it: the
+  check goes by the newer of `latest` and their plugin's tag. If `latest` moved by mistake, `npm dist-tag add
+  @johnz4021/illuminate@<previous> latest` puts it back. Publish before pushing: the plugins come from GitHub, their server from npm.
   `test/updates.test.ts` checks each plugin pins its own version.
 - `@illuminate/facts` was carried over from the hackathon harness (`../Speedhacks-project/packages/core`) with its tests.
   The harness is a separate project; don't import from it or edit it from here.
@@ -345,7 +347,7 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   `schemas.ts`): `checkNotes` keeps the ones whose line is found when the answer comes in, and `codeForNotes` checks
   them again each time they are shown under the reply. Nothing about code is stored except those notes.
 - **Updates** (`server/src/updates.ts`): the release build stamps the version in (`__ILLUMINATE_VERSION__`); a checkout
-  has none and never checks. Otherwise illuminate asks npm for the latest version at most once a day (cached in
+  has none and never checks. Otherwise illuminate asks npm for its version tags at most once a day (the newer of `latest` and the agent's own `releaseTag`) (cached in
   `~/.cache/illuminate/`, off with `ILLUMINATE_NO_UPDATE_CHECK` or in CI) and says a newer one at most once a day: the
   channel adds it to the first `illuminate_map` result for Claude to mention (the plugin starts it with `--via plugin`, so
   Claude offers the two plugin commands and runs them only if the person says yes; how to update is each agent's own,

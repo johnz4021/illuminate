@@ -25,6 +25,7 @@ export const CLAUDE_CODE: AgentHost = {
   neverPickedUp: 'Claude Code never picked this up, so nothing was answered. Its session may have closed. In Claude Code, say "listen to illuminate", then ask again.',
   nudgeMs: 30_000,
   waitMs: 90_000,
+  releaseTag: 'claude-code',
 };
 
 /** Claude Code's part of the channel's instructions (sent to every client, so each agent's part is headed). */

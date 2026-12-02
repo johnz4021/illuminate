@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { claudeCodeUpdateAdvice } from '../src/hosts/claude-code';
 import { codexUpdateAdvice } from '../src/hosts/codex';
-import { checkForUpdate, isNewer, updateMessage } from '../src/updates';
+import { checkForUpdate, isNewer, newestFor, updateMessage } from '../src/updates';
 
 const HOUR = 60 * 60 * 1000;
 const dirs: string[] = [];
@@ -28,20 +28,20 @@ describe('update check', () => {
   it('says a newer version once, asks npm at most once a day, and says it again a day later', async () => {
     const file = cacheFile();
     let asked = 0;
-    const latest = async () => { asked++; return '0.5.0'; };
-    const at = (now: number) => checkForUpdate({ current: '0.4.0', now, cacheFile: file, latest, env: {} });
+    const latest = async () => { asked++; return { latest: '0.5.0' }; };
+    const at = (now: number) => checkForUpdate({ current: '0.4.0', now, cacheFile: file, tags: latest, env: {} });
     expect(await at(0)).toEqual({ current: '0.4.0', latest: '0.5.0' });
     expect(await at(HOUR)).toBeNull(); // said already today
     expect(asked).toBe(1); // and npm wasn't asked again
     expect(await at(25 * HOUR)).toEqual({ current: '0.4.0', latest: '0.5.0' });
     expect(asked).toBe(2);
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ latest: '0.5.0', toldVersion: '0.5.0' });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ tags: { latest: '0.5.0' }, toldVersion: '0.5.0' });
   });
 
   it('says a version that came out since, even on a day it already said one', async () => {
     const file = cacheFile();
     let version = '0.5.0';
-    const at = (now: number) => checkForUpdate({ current: '0.4.0', now, cacheFile: file, latest: async () => version, env: {} });
+    const at = (now: number) => checkForUpdate({ current: '0.4.0', now, cacheFile: file, tags: async () => ({ latest: version }), env: {} });
     expect(await at(0)).not.toBeNull();
     version = '0.6.0';
     expect(await at(2 * HOUR)).toBeNull(); // npm isn't asked again within the day
@@ -49,12 +49,24 @@ describe('update check', () => {
   });
 
   it('stays quiet when up to date, offline, in a checkout, in CI, or when turned off', async () => {
-    const latest = async () => '0.5.0';
-    expect(await checkForUpdate({ current: '0.5.0', cacheFile: cacheFile(), latest, env: {} })).toBeNull();
-    expect(await checkForUpdate({ current: '0.4.0', cacheFile: cacheFile(), latest: async () => { throw new Error('offline'); }, env: {} })).toBeNull();
-    expect(await checkForUpdate({ current: undefined, cacheFile: cacheFile(), latest, env: {} })).toBeNull();
-    expect(await checkForUpdate({ current: '0.4.0', cacheFile: cacheFile(), latest, env: { CI: 'true' } })).toBeNull();
-    expect(await checkForUpdate({ current: '0.4.0', cacheFile: cacheFile(), latest, env: { ILLUMINATE_NO_UPDATE_CHECK: '1' } })).toBeNull();
+    const latest = async () => ({ latest: '0.5.0' });
+    expect(await checkForUpdate({ current: '0.5.0', cacheFile: cacheFile(), tags: latest, env: {} })).toBeNull();
+    expect(await checkForUpdate({ current: '0.4.0', cacheFile: cacheFile(), tags: async () => { throw new Error('offline'); }, env: {} })).toBeNull();
+    expect(await checkForUpdate({ current: undefined, cacheFile: cacheFile(), tags: latest, env: {} })).toBeNull();
+    expect(await checkForUpdate({ current: '0.4.0', cacheFile: cacheFile(), tags: latest, env: { CI: 'true' } })).toBeNull();
+    expect(await checkForUpdate({ current: '0.4.0', cacheFile: cacheFile(), tags: latest, env: { ILLUMINATE_NO_UPDATE_CHECK: '1' } })).toBeNull();
+  });
+
+  it('goes by the newer of latest and the plugin\'s own tag, and never by another plugin\'s', async () => {
+    const tags = async () => ({ latest: '0.5.18', codex: '0.5.19', 'claude-code': '0.5.16' });
+    const check = (current: string, tag?: string) => checkForUpdate({ current, tag, cacheFile: cacheFile(), tags, env: {} });
+    // A release for Codex only: Codex is told, Claude Code and the CLI aren't.
+    expect(await check('0.5.18', 'codex')).toEqual({ current: '0.5.18', latest: '0.5.19' });
+    expect(await check('0.5.18', 'claude-code')).toBeNull();
+    expect(await check('0.5.18')).toBeNull();
+    // An old plugin tag is passed by latest.
+    expect(await check('0.5.15', 'claude-code')).toEqual({ current: '0.5.15', latest: '0.5.18' });
+    expect(newestFor({ latest: '0.5.18' }, 'codex')).toBe('0.5.18');
   });
 
   it('says how to update the way it was installed, and never to update without asking', () => {
