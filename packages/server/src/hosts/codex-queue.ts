@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readlink } from 'node:fs/promises';
+import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -49,14 +49,52 @@ async function launchingCodex(): Promise<string | null> {
   return null;
 }
 
+/**
+ * What to run for one line of `where.exe codex`, or null. Node runs an `.exe` but not npm's `codex.cmd` (it finds no
+ * `.cmd` on PATH, and since 2024 refuses one without a shell), so for a `.cmd` shim it is the script the shim starts,
+ * which `run` hands to Node itself: no shell, so the message's spaces and quotes arrive as they are. The script is the
+ * quoted `.js` path in the shim (npm's and pnpm's write `"%dp0%\…\bin\codex.js"` or `"%~dp0\…"`), else where npm puts it.
+ */
+export function windowsCommand(found: string, shim: string | null): string | null {
+  const win = path.win32;
+  const ext = win.extname(found).toLowerCase();
+  if (ext === '.exe') return found;
+  if (ext !== '.cmd') return null; // npm's extensionless file is a shell script for Git Bash; `.ps1` is PowerShell's
+  const dir = win.dirname(found);
+  const quoted = shim ? /"([^"]+\.js)"/i.exec(shim)?.[1] : undefined;
+  if (quoted) return win.resolve(dir, quoted.replace(/^%~?dp0%?\\?/i, ''));
+  return win.join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+}
+
+/** The Codex installs on PATH on Windows, as `run` can start them. */
+async function windowsCodexes(): Promise<string[]> {
+  try {
+    const { stdout } = await run('where.exe', ['codex'], { timeout: 5000 });
+    const found = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const out: string[] = [];
+    for (const f of found) {
+      const shim = f.toLowerCase().endsWith('.cmd') ? await readFile(f, 'utf8').catch(() => null) : null;
+      const command = windowsCommand(f, shim);
+      if (command) out.push(command);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Runs a Codex: an install's `codex.js` (npm's on Windows) through this Node, anything else directly. */
+const codex = (command: string, args: string[], timeout: number) =>
+  command.toLowerCase().endsWith('.js') ? run(process.execPath, [command, ...args], { timeout }) : run(command, args, { timeout });
+
 /** A Codex CLI that has `codex queue`: the one running the chat first, then PATH's, then the desktop app's. */
 export async function findQueueCommand(): Promise<string | null> {
-  const candidates = [await launchingCodex(), 'codex'];
+  const candidates = process.platform === 'win32' ? await windowsCodexes() : [await launchingCodex(), 'codex'];
   if (process.platform === 'darwin') candidates.push('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex');
   for (const command of new Set(candidates)) {
     if (!command) continue;
     try {
-      await run(command, ['help', 'queue'], { timeout: 5000 });
+      await codex(command, ['help', 'queue'], 5000);
       return command;
     } catch {
       // Try the next installed binary.
@@ -66,7 +104,7 @@ export async function findQueueCommand(): Promise<string | null> {
 }
 
 export async function queueRequest(command: string, thread: string, ticket: string): Promise<void> {
-  await run(command, ['queue', '--thread', thread, '--message',
+  await codex(command, ['queue', '--thread', thread, '--message',
     `Illuminate has a request from the map. Call illuminate_next with ticket "${ticket}". Complete the request through illuminate_submit. The answer belongs on the map.`],
-    { timeout: 15000 });
+    15000);
 }
