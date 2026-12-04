@@ -105,8 +105,15 @@ says so and you ask in the Codex chat instead.
 - **The walkthrough starts on its own** the first time you open a map: an overview that answers your question, then
   a few stops through the map. Take it again from the bar at the bottom.
 - **Click any box or arrow** to see what it does and the code behind it, with a link that opens the file in your editor.
-- **Ask a follow-up** in the box at the bottom, or select something first and ask about that. The answer lights up the
-  part of the map it's about, and adds to the map when seeing it drawn helps, checked like the rest.
+- **Ask a follow-up** in the box at the bottom, or select a box, arrow or area first and ask about that. You always get
+  an answer, with the part of the map it's about lit up. When seeing it helps, your agent also draws on the map (a few
+  boxes, checked like the rest, and hideable) or traces one way through it ("what if the payment fails?").
+- **Go inside a box.** A box or area with enough code behind it offers **Draw what's inside**: a map of its own that
+  you zoom into, with the arrows in and out of it at its edges. Esc goes back out.
+- **Branch off into a new map.** When a question belongs to another part of the app, the answer comes with a button for
+  a map of its own (or for a saved map that still matches the code). You can also ask for "a new map of…", name the
+  kind you want ("as a user journey", "as a timeline"), or use **New map**. Maps made from a map sit beside it: the
+  new one links back from its left edge, and the original lists it on its right edge.
 - **Ask for a fix.** Your agent proposes one, drawn on the map next to the exact change. Nothing is edited until you
   approve it.
 
