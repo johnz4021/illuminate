@@ -127,6 +127,15 @@ describe('exporting a version of the map', () => {
     expect(versionsOf(care, ok(care))).toEqual([]);
   });
 
+  it('leaves a way through switched off as a faint outline, and says so', async () => {
+    const ways = { ...care, nodes: care.nodes.map((n) => (n.id === 'j1' ? { ...n, branch: 'Nightly' } : n)) };
+    const svg = await exportSvg(ways, ok(ways), new Set(), { theme: 'light', version: { when: 'both', plan: 'both', off: ['Nightly'] } });
+    expect(boxGroup(svg, 'j1')).toContain('Switched off');
+    expect(svg).toContain('Nightly (left out)');
+    expect(svg).toContain('faint outlines are on ways through left out of this picture');
+    expect(svg).not.toContain("faint outlines aren't in this version");
+  });
+
   it('draws the before with what was added since as a faint outline, and says which version it is', async () => {
     const svg = await exportSvg(care, changeReport(), new Set(), { theme: 'light', version: { when: 'before', plan: 'both' } });
     expect(boxGroup(svg, added.id)).toContain('opacity="0.55"');
@@ -148,6 +157,18 @@ describe('exporting a version of the map', () => {
     const both = await exportSvg(described, changeReport(), new Set(), { theme: 'light', version: { when: 'both', plan: 'both' } });
     expect(both).not.toContain('>NOW</tspan>');
     expect(both).not.toContain('>WAS</tspan>');
+  });
+
+  it("names a changed box by its old name in the before, when it had another, and by its name now otherwise", async () => {
+    const renamed: CodeMap = { ...care, nodes: care.nodes.map((n) => (n.id === changed.id ? { ...n, nameBefore: 'Only saved the note' } : n)) };
+    const before = await exportSvg(renamed, changeReport(), new Set(), { theme: 'light', version: { when: 'before', plan: 'both' } });
+    expect(boxGroup(before, changed.id)).toContain('>Only saved the note</text>');
+    expect(boxGroup(before, changed.id)).not.toContain(`>${changed.name}</text>`);
+    for (const when of ['after', 'both'] as const) {
+      const svg = await exportSvg(renamed, changeReport(), new Set(), { theme: 'light', version: { when, plan: 'both' } });
+      expect(boxGroup(svg, changed.id)).toContain(`>${changed.name}</text>`);
+      expect(svg).not.toContain('Only saved the note');
+    }
   });
 
   it('draws both with each change in its colour and named', async () => {

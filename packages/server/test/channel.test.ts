@@ -177,7 +177,7 @@ describe('the channel', () => {
     await waitFor(() => progress.length >= 2);
     const { url, mapId } = await ask('Where does the welcome email start?');
     const req = (await listening).content.map((c) => c.text).join('\n');
-    expect(req).toContain('Answering "Where does the welcome email start?" from the map');
+    expect(req).toContain('Answering "Where does the welcome email start?"');
     expect(req).toContain('call illuminate_listen again');
     expect(pushed).toEqual([]);
 
@@ -268,10 +268,10 @@ describe('the channel', () => {
     const { url, mapId } = await ask('Why does no email go out?');
     await waitFor(() => pushed.length > 0);
     expect(pushed[0]).toMatchObject({ meta: { request_id: expect.stringMatching(/^r\d+$/) } });
-    expect(pushed[0]!.content).toContain('Answering "Why does no email go out?" from the map');
+    expect(pushed[0]!.content).toContain('Answering "Why does no email go out?"');
 
     const req = await call('illuminate_next');
-    expect(req.text).toContain('Answer from what is in this request alone');
+    expect(req.text).not.toContain('Answer from what is in this request alone'); // one request, with Claude's own tools
     const done = await call('illuminate_submit', {
       request_id: requestId(req.text),
       output: { route: 'answer', concept: 'Nothing listens for the announcement, so the rules never run.', refs: ['miss'] },
@@ -397,7 +397,7 @@ describe('the channel in Codex', () => {
     // No URL given: the map whose page reported last.
     const req = await call('illuminate_ask', { question: 'Why does no email go out?' });
     expect(req.text).toContain('Asked on the map "patient-converts" about');
-    expect(req.text).toContain('Answering "Why does no email go out?" from the map');
+    expect(req.text).toContain('Answering "Why does no email go out?"');
     const done = await call('illuminate_submit', {
       request_id: requestId(req.text),
       output: {
@@ -424,10 +424,7 @@ describe('the channel in Codex', () => {
 
   it('never listens, and says when nothing is waiting', async () => {
     expect((await call('illuminate_listen')).isError).toBe(true);
-    // The question given up on above goes on to the code; giving that up too ends it.
-    const next = await call('illuminate_next');
-    expect(next.text).toContain('from the code');
-    await call('illuminate_fail', { request_id: requestId(next.text), reason: 'test' });
+    // The question given up on above is over: one request per question, so nothing follows it.
     await waitFor(async () => (await call('illuminate_next')).text === 'Nothing is waiting right now.');
   });
 

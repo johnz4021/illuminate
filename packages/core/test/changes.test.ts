@@ -188,6 +188,16 @@ describe('the map format for a change', () => {
     expect(problems((x) => { x.since = 'HEAD'; x.nodes[0].after = 'x'.repeat(61); })).toEqual([expect.stringContaining('after')]);
   });
 
+  it("keeps a changed box's old name, when it had another", () => {
+    const m = structuredClone(MAP_JSON);
+    m.since = 'HEAD';
+    m.nodes.find((n: any) => n.id === 's3').nameBefore = 'Marks the patient converted';
+    const r = parseMap(m);
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    expect(r.map.nodes.find((n) => n.id === 's3')!.nameBefore).toBe('Marks the patient converted');
+    expect(problems((x) => { x.since = 'HEAD'; x.nodes[0].nameBefore = ''; })).toEqual([expect.stringContaining('nameBefore')]);
+  });
+
   it('only takes a name git can read as a revision', () => {
     for (const since of ['HEAD', 'main', 'HEAD~2', 'origin/main', 'v1.2.0', 'a1b2c3d']) expect(problems((m) => { m.since = since; })).toEqual([]);
     for (const since of ['--output=/tmp/x', '-n', 'a b', 'HEAD; rm -rf .', '']) expect(problems((m) => { m.since = since; })).toHaveLength(1);

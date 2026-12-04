@@ -20,13 +20,14 @@ export function cleanup() {
 }
 
 /** A fake agent that replies from a script, in order, and records every request. */
-export function scriptedAgent(replies: ((req: AgentRequest) => unknown)[]): Agent & { calls: AgentRequest[] } {
+/** A scripted Claude: each call gets the next reply. It reports reading a file, as Claude would, unless `reads` is false. */
+export function scriptedAgent(replies: ((req: AgentRequest) => unknown)[], { reads = true }: { reads?: boolean } = {}): Agent & { calls: AgentRequest[] } {
   const calls: AgentRequest[] = [];
   const agent = (async (req: AgentRequest): Promise<AgentResponse> => {
     calls.push(req);
     const reply = replies[calls.length - 1];
     if (!reply) throw new Error(`no scripted reply for call ${calls.length}`);
-    req.onProgress?.({ kind: 'read', text: 'Reading src/patients/service.ts' });
+    if (reads) req.onProgress?.({ kind: 'read', text: 'Reading src/patients/service.ts' });
     return { output: reply(req), sessionId: `session-${calls.length}`, cost: 0.01 };
   }) as Agent & { calls: AgentRequest[] };
   agent.calls = calls;

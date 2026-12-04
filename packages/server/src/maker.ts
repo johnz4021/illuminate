@@ -7,6 +7,7 @@ import type { Agent, Progress } from './agent';
 import { headStart, symbolIndexOf } from './hints';
 import { evidenceRepairPrompt, makerPrompt, patchRepairPrompt, shapeRepairPrompt } from './prompts';
 import { MAP_PATCH_SCHEMA, MAP_SCHEMA, RawMapPatch } from './schemas';
+import type { MapKind } from './kinds';
 
 export type Status = { kind: 'status'; text: string };
 export type MakeOptions = {
@@ -19,6 +20,10 @@ export type MakeOptions = {
   agentName?: string;
   onProgress?: (p: Progress | Status) => void;
   signal?: AbortSignal;
+  /** When the map is the inside of a box or area on another map: what the maker is told about it (`insideSection`). */
+  inside?: readonly string[];
+  /** The kind of map the person chose (a flow, a journey or a timeline); Claude's own call when not given. */
+  kind?: MapKind | null;
 };
 export type MakeResult = { map: CodeMap; report: CheckReport; sessionId: string | null; cost: number; rounds: number };
 
@@ -54,7 +59,7 @@ export async function makeMap(o: MakeOptions): Promise<MakeResult> {
   const run = (prompt: string, resume: string | null, schema: Record<string, unknown>) =>
     o.agent({ prompt, label: `Making the map for "${o.question}"`, schema, cwd: o.root, resume, model: o.model, onProgress: o.onProgress, signal: o.signal });
 
-  let res = await run(makerPrompt(o.question, hints.text), null, MAP_SCHEMA);
+  let res = await run(makerPrompt(o.question, hints.text, o.inside, o.kind ?? null), null, MAP_SCHEMA);
   let cost = res.cost ?? 0;
   let rounds = 1;
   /** What the check sends back: claims it couldn't confirm, and proposals the code shows were misread. */

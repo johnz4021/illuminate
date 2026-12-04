@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { makeMap } from '../src/maker';
-import { explainerPrompt, makerPrompt } from '../src/prompts';
+import { answerPrompt, makerPrompt } from '../src/prompts';
 import { ANSWER_SCHEMA, MAP_PATCH_SCHEMA, MAP_SCHEMA, validatorFor } from '../src/schemas';
 import { cleanup, copyCareApp, scriptedAgent } from './helpers';
 
@@ -60,8 +60,11 @@ describe('a journey with branches', () => {
       ['jc', 'Writes a note instead'], ['jd', 'Writes a note instead'], ['je', 'Goes back to the lists'], ['jf', 'No welcome rule'],
     ]);
     // Asked about it later, Claude sees the branches in the map and is told to name the branch of what it adds.
-    const p = explainerPrompt(r.map, r.report, [], 'And if they write a note?');
+    const p = answerPrompt(r.map, r.report, [], 'And if they write a note?', '');
     expect(p).toContain('"branch":"Writes a note instead"');
     expect(p).toContain('carries the `branch` it is on');
+    // What it adds is written like the rest of a journey: its own kinds, not a flow map's.
+    expect(p).toContain('## Drawing on this map');
+    expect(p).not.toContain('- `kind`: entry (a way in)');
   });
 });

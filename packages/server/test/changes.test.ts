@@ -8,7 +8,7 @@ import { changesSince, recentChanges } from '../src/changes';
 import { citedExcerpts } from '../src/explainer';
 import { headStart } from '../src/hints';
 import { makeMap } from '../src/maker';
-import { explainerPrompt, makerPrompt } from '../src/prompts';
+import { answerPrompt, makerPrompt } from '../src/prompts';
 import { CARE_MAP, cleanup, copyCareApp, scriptedAgent } from './helpers';
 
 afterAll(cleanup);
@@ -143,7 +143,7 @@ describe('answering on a map of a change', () => {
     const excerpts = citedExcerpts(root, r.map, { nodes: ['j1'] });
     expect(excerpts).toContain('src/jobs/nightly.ts:1-9 (removed since; as it was, cited by j1)');
     expect(excerpts).toContain("export const schedule = '0 2 * * *';");
-    const prompt = explainerPrompt(r.map, r.report, [], 'what changed?');
+    const prompt = answerPrompt(r.map, r.report, [], 'what changed?', excerpts);
     expect(prompt).toContain('## This map shows a change');
     expect(prompt).toContain('s3 (changed)');
     expect(prompt).toContain("+   console.log('converted', patientId);");

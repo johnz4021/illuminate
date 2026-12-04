@@ -3,7 +3,7 @@
 // pans and zooms while staying the same size to read. If it can't fit beside the box, the camera moves over once.
 // A grip on its far bottom corner resizes it (width, and the height it may grow to before it scrolls); the size is
 // remembered for every bubble, and a double-click on the grip goes back to the default.
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useReactFlow, useStore } from '@xyflow/react';
 import { store, stored } from './code';
 import { Selected } from './panel';
@@ -19,7 +19,9 @@ function anchorOf(canvas: HTMLElement, sel: Sel): Element | null {
   const node = last(sel.nodes);
   const edge = last(sel.edges);
   const gap = last(sel.absences);
-  const q = node !== undefined ? `.react-flow__node[data-id="${CSS.escape(node)}"]`
+  const area = last(sel.areas);
+  const q = area !== undefined && sel.nodes.length + sel.edges.length + sel.absences.length === 0 ? `.react-flow__node[data-id="${CSS.escape(`area:${area}`)}"] .area-label`
+    : node !== undefined ? `.react-flow__node[data-id="${CSS.escape(node)}"]`
     : edge !== undefined ? `.link-label[data-id="${CSS.escape(`e:${edge}`)}"]`
     : gap !== undefined ? `.link-label[data-id="${CSS.escape(`a:${gap}`)}"]`
     : null;
@@ -43,14 +45,16 @@ function storedSize(): Size | null {
 
 type Place = { left: number; top: number; side: 'left' | 'right'; pointer: number; maxHeight: number };
 
-export function SelectionBubble({ mapId, map, report, selection, onClose }: {
+export function SelectionBubble({ mapId, map, report, selection, onClose, extra }: {
+  /** Shown in a single box's card, under its explanation (what's inside the box, submap-view.tsx). */
+  extra?: ReactNode;
   mapId: string;
   map: CodeMap;
   report: CheckReport | null;
   selection: Sel;
   onClose: () => void;
 }) {
-  const ids = [...selection.nodes, ...selection.edges, ...selection.absences];
+  const ids = [...selection.areas, ...selection.nodes, ...selection.edges, ...selection.absences];
   const key = ids.join(' ');
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<Place | null>(null);
@@ -161,7 +165,7 @@ export function SelectionBubble({ mapId, map, report, selection, onClose }: {
       aria-label="What you selected"
     >
       {place && <i className="box-bubble-pointer" style={{ top: place.pointer }} aria-hidden="true" />}
-      <Selected key={key} mapId={mapId} map={map} report={report} ids={ids} onClose={onClose} />
+      <Selected key={key} mapId={mapId} map={map} report={report} ids={ids} {...(ids.length === 1 && selection.areas.length === 1 ? { area: selection.areas[0] } : {})} onClose={onClose} extra={ids.length === 1 ? extra : undefined} />
       <span className="box-bubble-grip" onPointerDown={onGrip} onDoubleClick={resetSize} title="Drag to resize. Double-click for the usual size." aria-hidden="true" />
     </div>
   );

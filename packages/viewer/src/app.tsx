@@ -12,7 +12,7 @@ import { ExportMenu } from './export-menu';
 import type { Version } from './views';
 import { hintSeen, useHint } from './hint';
 import { stored } from './code';
-import { parseToured, TOURED_KEY } from './toured';
+import { parseToured, startsTour, TOURED_KEY } from './toured';
 import { MapGraph } from './graph';
 import { Home } from './home';
 import { navigate, usePath } from './nav';
@@ -22,6 +22,9 @@ import { PanelResizer, usePanelWidth } from './resize';
 import { TourBubble } from './tour';
 import { askAboutStep } from './step';
 import { addedIds, currentView, initialState, reducer, selSize, visibleMap, type Sel } from './state';
+import { arrivalAt, goInto, goOut, leftMap, noArrival, settle, type SubLink } from './submap';
+import { EdgeContext, InsideCard, RelatedEdges, sideRoom } from './submap-view';
+import type { CodeMap } from './types';
 import type { CheckReport } from './types';
 
 export function App() {
@@ -125,19 +128,99 @@ function ChangeStatus({ report }: { report: CheckReport }) {
   );
 }
 
+/** Which way the next map slides in, after going to a map next to this one (`goBeside` in MapScreen). */
+const SLIDE_KEY = 'illuminate-slide';
+
 function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void }) {
   const [s, dispatch] = useReducer(reducer, mapId, initialState);
   const [draft, setDraft] = useState('');
   const [panelWidth, setPanelWidth] = usePanelWidth();
   const wasConnected = useRef(false);
-  // First-time hints (hint.tsx): the walkthrough's on the first map of someone who has never taken one, then the
-  // version switch's (MapGraph), never both at once. Until the walkthrough's has been decided, the switch's waits.
-  const walkWanted = !!s.report && !!s.map && s.map.tour.length > 0 && parseToured(stored(TOURED_KEY)).length === 0;
+  // The walkthrough starts by itself the first time a map opens here (toured.ts), decided once, when the map and its
+  // check are in. Once the person leaves it, a first-time hint (hint.tsx) says where it is, then the version switch's
+  // (MapGraph) may show: never both at once. Until the walkthrough's has been decided, the switch's waits.
+  const [autoToured, setAutoToured] = useState(false);
+  const tourDecided = useRef(false);
+  const walkWanted = autoToured && s.tour === null;
   const [walkHint, walkHintDone] = useHint('walkthrough', walkWanted);
   const walkFirst = walkHint || (walkWanted && !hintSeen('walkthrough'));
   useEffect(() => {
-    if (s.tour !== null) walkHintDone();
+    if (s.tour !== null && walkHint) walkHintDone(); // taken again from the dock while the hint points at it
   }, [s.tour]);
+
+  // Going inside a box or an area (submap.ts): the drawn insides of this map's boxes and areas, the box or area this map
+  // is the inside of (with the outer map, for its arrows at the edges), and how we got here, once the map has loaded
+  // and all that is known.
+  const subLinks = useMemo((): SubLink[] => [
+    ...Object.entries(s.insides?.made ?? {}).map(([box, child]) => ({ parent: mapId, box, child })),
+    ...Object.entries(s.insides?.areas?.made ?? {}).map(([box, child]) => ({ parent: mapId, box, child, area: true })),
+  ], [s.insides, mapId]);
+  const drawnOrDrawing = (set: { made: Record<string, string>; making: Record<string, string> } | undefined) =>
+    new Map<string, 'made' | 'making'>([...Object.keys(set?.making ?? {}).map((id) => [id, 'making'] as const), ...Object.keys(set?.made ?? {}).map((id) => [id, 'made'] as const)]);
+  const insides = useMemo(() => drawnOrDrawing(s.insides ?? undefined), [s.insides]);
+  const areaInsides = useMemo(() => drawnOrDrawing(s.insides?.areas), [s.insides]);
+  const parentOf = s.meta?.parent ?? null;
+  const into = useMemo((): SubLink | null => (
+    parentOf?.box ? { parent: parentOf.mapId, box: parentOf.box.id, child: mapId }
+      : parentOf?.area ? { parent: parentOf.mapId, box: parentOf.area.id, child: mapId, area: true }
+      : null
+  ), [parentOf, mapId]);
+  const intoName = parentOf?.box?.name ?? parentOf?.area?.name ?? null;
+  const [outer, setOuter] = useState<CodeMap | null>(null);
+  useEffect(() => {
+    if (into) api.get(into.parent).then((p) => setOuter(p.map), () => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [into?.parent]);
+  const arrival = useRef<ReturnType<typeof arrivalAt> | undefined>(undefined);
+  useEffect(() => {
+    if (arrival.current !== undefined || s.phase === 'loading') return;
+    arrival.current = s.phase === 'ready' ? arrivalAt(mapId, into, subLinks) : null;
+    if (!arrival.current) noArrival();
+    // Once, when the map first loads: what it links to is known by then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.phase]);
+  useEffect(() => {
+    if (tourDecided.current || s.phase !== 'ready' || !s.map || !s.report || arrival.current === undefined) return;
+    tourDecided.current = true;
+    if (!startsTour(parseToured(stored(TOURED_KEY)), mapId, s.map.tour.length, !!arrival.current) || s.shown !== null || s.tour !== null) return;
+    setAutoToured(true);
+    dispatch({ type: 'tour', stop: 0 });
+    // Once, when the map and its check are first in (after the arrival is known, above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.phase, s.map, s.report]);
+  useEffect(() => () => leftMap(mapId), [mapId]);
+  const onShown = useCallback(() => {
+    if (arrival.current) settle(arrival.current);
+    arrival.current = null;
+  }, []);
+  const onOpen = useCallback((box: string, area = false) => {
+    const link = subLinks.find((l) => l.box === box && !!l.area === area);
+    if (!link) return;
+    dispatch({ type: 'clearSelection' });
+    void goInto(link);
+  }, [subLinks]);
+  const out = useCallback(() => { if (into) void goOut(into); }, [into]);
+  // Maps next to this one (RelatedEdges): the one it was made from, unless it is that map's inside, and the maps made
+  // from it (not its insides).
+  const cameFrom = parentOf && !parentOf.box && !parentOf.area ? parentOf : null;
+  const grown = s.insides?.grown ?? [];
+  const room = useMemo(() => {
+    const inner = into ? sideRoom(outer, into) : { left: 0, right: 0 };
+    return { left: Math.max(inner.left, cameFrom ? 170 : 0), right: Math.max(inner.right, grown.length ? 170 : 0) };
+  }, [into, outer, cameFrom, grown.length]);
+  // Going to a map next to this one slides sideways (an inside zooms instead): this map slides out, and the next one,
+  // told which way through sessionStorage, slides in. Reduced motion just goes.
+  const [slid] = useState(() => sessionStorage.getItem(SLIDE_KEY));
+  useEffect(() => sessionStorage.removeItem(SLIDE_KEY), []);
+  const [sliding, setSliding] = useState<'back' | 'on' | null>(null);
+  const goBeside = useCallback((id: string, way: 'back' | 'on') => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return navigate(pageUrl(id));
+    sessionStorage.setItem(SLIDE_KEY, way);
+    setSliding(way);
+    window.setTimeout(() => navigate(pageUrl(id)), 180);
+  }, []);
+  const selectedBox = selSize(s.selection) === 1 && s.selection.nodes.length === 1 ? s.selection.nodes[0]! : null;
+  const selectedArea = selSize(s.selection) === 1 && s.selection.areas.length === 1 ? s.selection.areas[0]! : null;
 
   const load = useCallback(() => {
     api.get(mapId).then(
@@ -215,6 +298,7 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
         if (selSize(s.selection)) dispatch({ type: 'clearSelection' });
         else if (s.tour !== null && s.peek) dispatch({ type: 'peek', open: false });
         else if (s.tour !== null) dispatch({ type: 'tour', stop: null });
+        else if (into && s.shown === null) out();
         else dispatch({ type: 'overview' });
         return;
       }
@@ -224,7 +308,7 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [s.tour, s.peek, s.selection]);
+  }, [s.tour, s.peek, s.selection, s.shown, into, out]);
 
   const shown = s.answers.find((a) => a.id === s.shown);
   const pendingFix = shown?.fix && ['proposed', 'applying', 'failed'].includes(s.fixes[shown.fix.id]?.status ?? '') ? shown.fix : null;
@@ -274,7 +358,12 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
       <header className="topbar">
         <a className="brand" href={pageUrl()} title="All maps in this repo"><i className="brand-mark" aria-hidden="true" />illuminate</a>
         <div className="topbar-map">
-          {s.meta?.parent && <a className="crumb" href={pageUrl(s.meta.parent.mapId)} title={`Back to the map this one came from: ${s.meta.parent.question}`}>← {s.meta.parent.question}</a>}
+          {into && parentOf && intoName && (
+            <button className="crumb crumb-sub" onClick={out} title="Back out to the map this is the inside of (Esc)">
+              <span className="crumb-outer">← {parentOf.question}</span><span className="crumb-box">› {intoName}</span>
+            </button>
+          )}
+          {!into && s.meta?.parent && !s.map && <a className="crumb" href={pageUrl(s.meta.parent.mapId)} title={`Back to the map this one came from: ${s.meta.parent.question}`}>← {s.meta.parent.question}</a>}
           <MapSwitcher mapId={mapId} question={s.map?.question ?? s.job?.question ?? ''} making={s.job?.kind === 'make'} />
         </div>
         <MapStatus report={s.report} />
@@ -284,13 +373,19 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
         <span className={s.connected ? 'live on' : 'live'} title={s.connected ? 'Connected to illuminate' : 'Reconnecting to illuminate…'} />
       </header>
       <div className={panel ? 'body' : 'body full'} style={{ '--panel-w': `${panelWidth}px` } as CSSProperties}>
-        <div className="canvas">
+        <div className={sliding ? `canvas slide-out-${sliding}` : slid === 'back' || slid === 'on' ? `canvas slide-in-${slid}` : 'canvas'}>
           {s.map && drawn ? (
             <>
-              <MapGraph map={drawn} report={s.report} selection={s.selection} view={view} fresh={s.fresh} added={added} ghost={pendingFix ?? null} touring={touring} onSelect={onSelect} onClear={onClear} onVersion={setVersion} hintable={!walkFirst && s.tour === null} />
+              <MapGraph map={drawn} report={s.report} selection={s.selection} view={view} fresh={s.fresh} added={added} ghost={pendingFix ?? null} touring={touring} onSelect={onSelect} onClear={onClear} onVersion={setVersion} hintable={!walkFirst && s.tour === null} insides={insides} areaInsides={areaInsides} onOpen={onOpen} onShown={onShown} room={room} />
+              {into && outer && <EdgeContext outer={outer} into={into} onOut={out} />}
+              {(cameFrom || grown.length > 0) && <RelatedEdges from={into ? null : cameFrom} grown={grown} low={!!into} onGo={goBeside} />}
               {!panel && <ConversationButton state={onPage} dispatch={dispatch} />}
               {selSize(s.selection) > 0 && (
-                <SelectionBubble mapId={mapId} map={drawn} report={s.report} selection={s.selection} onClose={onClear} />
+                <SelectionBubble mapId={mapId} map={drawn} report={s.report} selection={s.selection} onClose={onClear} extra={
+                  selectedBox ? <InsideCard key={selectedBox} mapId={mapId} box={selectedBox} name={drawn.nodes.find((n) => n.id === selectedBox)?.name ?? selectedBox} insides={s.insides} agent={s.agent} inBubble onOpen={() => onOpen(selectedBox)} />
+                    : selectedArea ? <InsideCard key={`area:${selectedArea}`} mapId={mapId} box={selectedArea} area name={drawn.areas.find((a) => a.id === selectedArea)?.label ?? selectedArea} insides={s.insides} agent={s.agent} inBubble onOpen={() => onOpen(selectedArea, true)} />
+                    : null
+                } />
               )}
               {/* A box picked during the walkthrough has the floor until it's closed, or the next stop. */}
               {touring && selSize(s.selection) === 0 && <TourBubble map={s.map} stop={s.tour!} onTour={(stop) => dispatch({ type: 'tour', stop })} onAsk={inChat ? undefined : () => { setStepOn(s.tour); document.getElementById('ask')?.focus(); }} />}
@@ -303,7 +398,7 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
           )}
         </div>
         {panel && <PanelResizer width={panelWidth} onWidth={setPanelWidth} />}
-        {panel && <Panel state={onPage} dispatch={dispatch} onFix={onFix} onFocus={(id) => dispatch({ type: 'focus', id })} onOffer={onOffer} composer={askInPanel ? composer : null} />}
+        {panel && <Panel state={onPage} dispatch={dispatch} onFix={onFix} onFocus={(id) => dispatch({ type: 'focus', id })} onOffer={onOffer} onInside={onOpen} composer={askInPanel ? composer : null} />}
       </div>
     </div>
     </ReactFlowProvider>

@@ -23,9 +23,13 @@ export type ComposerProps = {
   onSend: () => void;
 };
 
+/** What is selected, as chips: whole areas first, then boxes, arrows and missing connections. */
+const chipsOf = (selection: Sel) => (['areas', 'nodes', 'edges', 'absences'] as const).flatMap((kind) => selection[kind].map((id) => ({ kind, id })));
+const chipName = (map: CodeMap, c: { kind: keyof Sel; id: string }) => (c.kind === 'areas' ? map.areas.find((a) => a.id === c.id)?.label ?? c.id : nameOf(map, c.id));
+
 export function Composer({ map, selection, draft, busy, agentName = 'Claude', autoFocus, onDraft, onRemove, step, onRemoveStep, onSend }: ComposerProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const chips = (['nodes', 'edges', 'absences'] as const).flatMap((kind) => selection[kind].map((id) => ({ kind, id })));
+  const chips = chipsOf(selection);
 
   useEffect(() => {
     const el = ref.current;
@@ -58,11 +62,11 @@ export function Composer({ map, selection, draft, busy, agentName = 'Claude', au
       )}
       {chips.map((c) => (
         <span key={`${c.kind}:${c.id}`} className={`sel-chip sel-${c.kind}`}>
-          <span className="sel-text" title={nameOf(map, c.id)}>
-            {c.kind === 'absences' ? '✕ ' : '◉ '}
-            {nameOf(map, c.id)}
+          <span className="sel-text" title={chipName(map, c)}>
+            {c.kind === 'absences' ? '✕ ' : c.kind === 'areas' ? '▢ ' : '◉ '}
+            {chipName(map, c)}
           </span>
-          <button type="button" aria-label={`Remove ${nameOf(map, c.id)}`} onClick={() => onRemove(c.kind, c.id)}>×</button>
+          <button type="button" aria-label={`Remove ${chipName(map, c)}`} onClick={() => onRemove(c.kind, c.id)}>×</button>
         </span>
       ))}
       <textarea
@@ -90,17 +94,17 @@ export function Composer({ map, selection, draft, busy, agentName = 'Claude', au
  * removable, and where to ask. The page tells illuminate what is selected, so the agent's answer is about it.
  */
 export function ChatAsk({ map, agent, selection, step, onRemove }: { map: CodeMap; agent: PageAgent; selection: Sel; step: string | null; onRemove: (kind: keyof Sel, id: string) => void }) {
-  const chips = (['nodes', 'edges', 'absences'] as const).flatMap((kind) => selection[kind].map((id) => ({ kind, id })));
+  const chips = chipsOf(selection);
   const hint = chatHint(agent, chips.length, step);
   return (
     <div className="composer composer-chat" role="note" aria-label="Where to ask">
       {chips.map((c) => (
         <span key={`${c.kind}:${c.id}`} className={`sel-chip sel-${c.kind}`}>
-          <span className="sel-text" title={nameOf(map, c.id)}>
-            {c.kind === 'absences' ? '✕ ' : '◉ '}
-            {nameOf(map, c.id)}
+          <span className="sel-text" title={chipName(map, c)}>
+            {c.kind === 'absences' ? '✕ ' : c.kind === 'areas' ? '▢ ' : '◉ '}
+            {chipName(map, c)}
           </span>
-          <button type="button" aria-label={`Remove ${nameOf(map, c.id)}`} onClick={() => onRemove(c.kind, c.id)}>×</button>
+          <button type="button" aria-label={`Remove ${chipName(map, c)}`} onClick={() => onRemove(c.kind, c.id)}>×</button>
         </span>
       ))}
       <p className="chat-hint"><strong>{hint.title}</strong> <span className="muted">{hint.detail}</span></p>

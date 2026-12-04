@@ -1,6 +1,7 @@
 // Every prompt illuminate sends. The reader is semi-technical: they can follow a diagram but don't hold the system in
 // their head. Plain English first; code names belong in the "code" depth.
 import { settledProposals, type CheckReport, type CodeMap } from '@illuminate/core';
+import { kindSection, type MapKind } from './kinds';
 
 const EVIDENCE_RULES = [
   '## Evidence rules (a program checks every claim; anything it can\'t confirm is shown as unconfirmed)',
@@ -10,23 +11,33 @@ const EVIDENCE_RULES = [
   '- Never cite or read secret files (.env, keys).',
 ];
 
-const MAP_RULES = [
-  '## What a good map is',
-  '- It follows what happens, in order, from where it starts (a button, a route, a job, a command) to where it ends (a table write, an email, an outside API), or to where it stops.',
-  '- 2–6 `areas` named in product language (Patients, Billing, Background jobs), not folder names.',
-  '- Aim for 6–8 boxes (`nodes`); 12 is a hard ceiling, reached only when the question asks about several things at once. A map is an answer, not an inventory: someone should be able to hold it in their head. Each box is one step a person would recognize and that the answer turns on.',
+/**
+ * How boxes and arrows are written, on a map Claude makes and on anything an answer adds to one, so what is added later
+ * reads like the rest. The whole-map rules (`MAP_RULES`) add how big a map is and what it follows.
+ */
+const DRAWING_RULES = [
   '- Leave plumbing off the map unless the question is about it: a request arriving, a job being started, a result being saved, an update being sent to the screen. Fold each into the box it serves and say it in that box\'s `explain` or on the arrow.',
   '- When several steps in a row just hand on to the next (a route that calls a handler that calls a service), they are one box, cited at the step that matters. If one of them fills in or changes what it passes along (who the owner is, a mode turned on or off, a value worked out from the caller), say that in the box\'s `explain` and cite its line too.',
-  '- When what they ask about can happen more than one way (two ways to sign up, a request through the server and a direct call, two modes), draw each way to where they meet, unless they asked about one of them. Someone new to the code needs to know the others exist. Each way can be a box or two.',
   '- When the answer is a list of like things (five kinds of rule, four checks), that is one box naming the group, or at most the two or three that differ in a way the question cares about; put the rest in `explain`.',
   '- Before returning, go through the boxes one at a time: if the answer would be the same without it, drop or merge it.',
   '- Box `name`: plain English, at most 30 characters ("Patient marked enrolled", not "markConverted()").',
-  '- `kind`: entry (a way in), step, store (table, queue, cache), external (outside service), job (scheduled or background work).',
   '- `explain` for every box: just `concept`, 1–2 plain sentences, no jargon, saying what this step does. The box already shows its function and file, so leave those out.',
   '- Arrow `label`: a few words saying how one step leads to the next ("sends request", "calls", "announces", "every night"). People read an arrow as a sentence, "<from box> <label> <to box>", so the label\'s subject is the box it leaves. When someone else does the next step, say who or what sets it off ("then Alice claims", "once paid"), never only what the next box does.',
   '- Code that exists but isn\'t reached from the start can still be boxes. Don\'t draw arrows that don\'t exist.',
   '- An `absence` is a break in the flow you were asked about: a step on that path should lead to the next one and doesn\'t (something is announced that nothing listens for, a job that nothing ever starts). Most maps have none, and a map without one is complete. Don\'t go looking for one, and don\'t use one for a design choice or guarantee ("X never calls Y", "nothing here edits files"): say that in a box\'s explanation or the walkthrough instead. Don\'t record small mismatches beside the question (a command the docs don\'t mention, an unused option).',
   '- When there is a break, record it: the `claim` in plain words, the two boxes it should connect (`between`), and the exact `search` that proves nothing is there (`pattern`, `regex`, optional `paths` globs covering every file where the missing piece could live), with `matches` set to the count that search returns (usually 0). Run that search yourself with Grep first.',
+];
+/** What kind of box a step is, on any map but a journey (which has its own kinds). */
+const KIND_RULE = '- `kind`: entry (a way in), step, store (table, queue, cache), external (outside service), job (scheduled or background work).';
+
+const MAP_RULES = [
+  '## What a good map is',
+  '- It follows what happens, in order, from where it starts (a button, a route, a job, a command) to where it ends (a table write, an email, an outside API), or to where it stops.',
+  '- 2–6 `areas` named in product language (Patients, Billing, Background jobs), not folder names.',
+  '- Aim for 6–8 boxes (`nodes`); 12 is a hard ceiling, reached only when the question asks about several things at once. A map is an answer, not an inventory: someone should be able to hold it in their head. Each box is one step a person would recognize and that the answer turns on.',
+  '- When what they ask about can happen more than one way (two ways to sign up, a request through the server and a direct call, two modes), draw each way to where they meet, unless they asked about one of them. Someone new to the code needs to know the others exist. Each way can be a box or two.',
+  ...DRAWING_RULES,
+  KIND_RULE,
 ];
 
 /**
@@ -87,6 +98,7 @@ export const CHANGE_RULES = [
   '- Code that was deleted is a box or arrow with `"removed": true`. It cites the code as it was at that commit: `file`, `line` and `text` from the old version (`git show <since>:<file>` shows it, when you can run git). An arrow to or from a removed box is removed too. The program checks that it was there then and is gone now, so use it only for code that is really gone, not for code that moved or was renamed.',
   '- In the explanation of each box that changed, say what is different now, in plain words ("Now also tells the listener"), not as a diff.',
   '- Give each box that changed (not one that is new) `before` and `after`: what it did at that commit and what it does now, a few words each (about 30 characters, so it fits on the box), the same kind of words as its name ("Saves the message" / "Also tells the listener"). The map shows them in its Before and After views, so the two read differently; it shows them only on boxes the program finds changed.',
+  '- Name each box for what it does now. When a box that changed now does something different enough that its name would be wrong for the code at that commit, also give `nameBefore`: its name then, written like any box name ("Starts a map from a question" for a box now named "Draws the inside of a box"). The Before view shows it in place of the name. Leave it out when one name fits both, which is most boxes.',
   '- If you made the change yourself in this conversation, draw what you changed and what it touches. Other differences from that commit that aren\'t part of it stay off the map.',
   '- The walkthrough says what changed first, then follows the changed path in the order things happen.',
 ];
@@ -108,18 +120,86 @@ export const SCREEN_RULES = [
 const TOUR_RULES = [
   '## Walkthrough (`tour`, written last)',
   '- 4–7 stops in the order a newcomer should read them: the answer, then the path, then what it means. If the map has a break, give it a stop where it happens on the path.',
-  '- The first stop answers their question outright, in a sentence or two, as you would if they asked you in person ("The welcome email never goes out: the app announces the conversion, but nothing is listening."). Its `title` is the answer in a few words. Don\'t open by describing the map ("This map follows…", "It has three areas…"): they can see it. Focus it on the boxes the answer turns on.',
-  '- Each stop: `title`, `text` (2–3 plain sentences), `focus` (ids of the areas, nodes, edges or absences it\'s about), and optional `terms` it uses that need defining.',
+  '- The first stop answers their question outright, in a sentence or two, as you would if they asked you in person ("The welcome email never goes out. The app announces the conversion, but nothing is listening."). Its `title` is the answer in a few words. Don\'t open by describing the map ("This map follows…", "It has three areas…"): they can see it. Focus it on the boxes the answer turns on.',
+  '- Each stop: `title`, `text` (2–4 sentences), `focus` (ids of the areas, nodes, edges or absences it\'s about), and optional `terms` it uses that need defining.',
+  '- Write the way you would say it to someone at the screen beside you. Each sentence says one thing, in under 20 words, in plain order (who does what). Keep the sentence that says why it matters.',
+  '- Split a sentence rather than join its parts with a colon, a semicolon or brackets. Never list more than three things in one sentence.',
+  '- The `title` is the stop\'s point in a few words, said as a fact ("Nothing listens for the event"), not a topic ("The event").',
+  '- Call boxes by the names the map shows, in everyday words. Leave out how it is built (JSON, ids, schemas, function and file names) unless they asked about the code.',
+  '- Not: "When staff convert a patient, the record is updated and an event is emitted (patient.converted); since no listener is registered, the welcome email, which notify() would queue, never goes out." But: "Converting a patient announces it to the rest of the app. Nothing listens for that announcement. So the welcome email never goes out."',
+  '- Read each stop back before you return it. If it has to be read twice, rewrite it.',
   '- Point stops only at boxes, arrows and absences you\'re confident in.',
   '- If the map has proposals, give them a stop after the path: what would change, and what stays as it is.',
 ];
 
-export function makerPrompt(question: string, headStart: string): string {
+/** The question a map of a box's inside answers: written by code from the box, so the same box asks the same thing. */
+export function insideQuestion(map: CodeMap, boxId: string): string {
+  const box = map.nodes.find((n) => n.id === boxId);
+  return `What happens inside "${box?.name ?? boxId}"?`;
+}
+
+/**
+ * What the map maker is told when the map is the inside of a box on another map (`insideQuestion`): where it starts and
+ * ends on that map, the box's own code, and what that code calls (found by a program, `openable` in core).
+ */
+export function insideSection(map: CodeMap, boxId: string, functions: readonly string[]): string[] {
+  const box = map.nodes.find((n) => n.id === boxId);
+  if (!box) return [];
+  const name = (id: string) => `"${map.nodes.find((n) => n.id === id)?.name ?? id}"`;
+  const into = map.edges.filter((e) => e.to === boxId && e.from !== boxId).map((e) => `- ${name(e.from)} ${e.label} it`);
+  const out = map.edges.filter((e) => e.from === boxId && e.to !== boxId).map((e) => `- it ${e.label} ${name(e.to)}`);
+  const cited = box.evidence.map((e) => `${e.file}:${e.line}`);
+  return [
+    '## This map is the inside of one box on another map',
+    `They opened the box "${box.name}" on the map "${map.question}" to see what happens inside it. The page shows this map in that box's place, with the other map's arrows into and out of it at the edges. So:`,
+    "- Draw only what happens inside that box, one level more detailed than the other map. Don't redraw the other map, and don't give its other boxes boxes here.",
+    into.length ? `- Start where the box starts, from what comes into it:\n${into.join('\n')}` : "- Start where the box's own code starts.",
+    out.length ? `- End where it hands on:\n${out.join('\n')}` : '- End where its own code ends.',
+    `- The box's own code: ${[box.symbol, ...cited].filter(Boolean).join(', ')}.`,
+    ...(box.explain?.concept ? [`- What the other map says it does: ${box.explain.concept}`] : []),
+    ...(functions.length ? [`- What its code calls that the other map doesn't show (found by a program; a starting point, not a list to draw): ${functions.join(', ')}.`] : []),
+    '- The usual rules below still hold: 6–8 boxes, each a step a person would recognise, every claim cited.',
+  ];
+}
+
+/** The question a map of an area's inside answers, written by code like `insideQuestion`. */
+export function areaInsideQuestion(map: CodeMap, areaId: string): string {
+  const area = map.areas.find((a) => a.id === areaId);
+  return `What happens in "${area?.label ?? areaId}", step by step?`;
+}
+
+/**
+ * What the map maker is told when the map is the inside of a whole area on another map: its boxes (what this map
+ * goes into more detail on), the arrows that cross its border, and what its code calls that the other map doesn't show.
+ */
+export function areaInsideSection(map: CodeMap, areaId: string, functions: readonly string[]): string[] {
+  const area = map.areas.find((a) => a.id === areaId);
+  if (!area) return [];
+  const inArea = new Set(map.nodes.filter((n) => n.area === areaId).map((n) => n.id));
+  const name = (id: string) => `"${map.nodes.find((n) => n.id === id)?.name ?? id}"`;
+  const boxes = map.nodes.filter((n) => inArea.has(n.id)).map((n) => `- "${n.name}"${n.symbol ? ` (${n.symbol})` : ''}${n.explain?.concept ? `: ${n.explain.concept}` : ''}`);
+  const into = map.edges.filter((e) => inArea.has(e.to) && !inArea.has(e.from)).map((e) => `- ${name(e.from)} ${e.label} ${name(e.to)}`);
+  const out = map.edges.filter((e) => inArea.has(e.from) && !inArea.has(e.to)).map((e) => `- ${name(e.from)} ${e.label} ${name(e.to)}`);
+  return [
+    '## This map is the inside of one area on another map',
+    `They opened the area "${area.label}" on the map "${map.question}" to see it in more detail. The page shows this map in that area's place, with the other map's arrows into and out of the area at the edges. So:`,
+    '- Draw that part of the app one level more detailed than the other map: its steps, and what happens between and inside them. Don\'t redraw the rest of the other map.',
+    `- On the other map, the area has these boxes:\n${boxes.join('\n')}`,
+    into.length ? `- Start where things come into the area:\n${into.join('\n')}` : '- Start where the area\'s first step starts.',
+    out.length ? `- End where it hands on:\n${out.join('\n')}` : '- End where its last step ends.',
+    ...(functions.length ? [`- What its code calls that the other map doesn't show (found by a program; a starting point, not a list to draw): ${functions.join(', ')}.`] : []),
+    '- The usual rules below still hold: 6–8 boxes, each a step a person would recognise, every claim cited.',
+  ];
+}
+
+export function makerPrompt(question: string, headStart: string, inside: readonly string[] = [], kind: MapKind | null = null): string {
   return [
     'You make a map that answers a question about this codebase, for someone semi-technical. Explore with Read, Grep and Glob, then return the map as JSON. You cannot edit anything.',
     '',
     `## The question\n"${question}"`,
     '',
+    ...(inside.length ? [...inside, ''] : []),
+    ...(kind ? [...kindSection(kind), ''] : []),
     ...MAP_RULES,
     '',
     ...BRANCH_RULES,
@@ -257,87 +337,69 @@ function conversationSoFar(earlier: readonly EarlierTurn[]): string[] {
   ];
 }
 
-/** The first, cheap try: answer from the map and the code around its citations, with no tools. */
-export function quickAnswerPrompt(
+/**
+ * The one request a follow-up makes: the map, what the checker found, the code around the map's citations and the
+ * conversation, with read-only tools. Claude answers straight away when that is enough and reads only what is missing.
+ * The answer always comes; anything else (more drawn on this map, a way through, a planned change, a fix, a map of its
+ * own) is an optional extra beside it, and the code decides what of it is shown.
+ */
+export function answerPrompt(
   map: CodeMap,
   report: CheckReport,
   selection: readonly SelectionLine[],
   question: string,
   excerpts: string,
-  earlier: readonly EarlierTurn[],
+  earlier: readonly EarlierTurn[] = [],
   otherMaps: readonly { id: string; question: string }[] = [],
+  wordsOnly = false,
 ): string {
   return [
-    'You answer questions about a code map for someone semi-technical, using only the map and the code excerpts below. You have no tools: you can\'t read more of the repo.',
+    'You answer questions about a code map for someone semi-technical. You have Read, Grep and Glob on the repo; you cannot edit anything.',
     '',
     ...questionContext(map, report, selection, question),
+    ...(map.view === 'journey' && !wordsOnly ? ['', '## This map is a journey', 'It shows only what a person sees and does. Anything you add must be the same: `kind` is `screen`, `action` or `choice`, and no boxes for what goes on behind the screen. Say that part in words. A box or arrow you add off the main path carries the `branch` it is on (an existing branch\'s name, or a new short one in the person\'s words); one on the main path carries none.'] : []),
+    ...(map.since && !wordsOnly ? ['', '## This map shows a change', `It compares the code as it is now with commit ${map.since.slice(0, 12)}, and a program marks what is new or different since then. Anything you add is compared the same way, so don't mark it yourself. Only code that was deleted since that commit gets \`"removed": true\`, citing its lines as they were then (an arrow to or from a removed box is removed too). A box you add that changed since gets \`before\` and \`after\`: what it did then and does now, a few words each; and \`nameBefore\`, its name then, only if its name would be wrong for what it was.`] : []),
     '',
     ...conversationSoFar(earlier),
     '## Code around what the map cites',
     excerpts || '(none)',
     '',
-    '## Other maps in this repo',
-    otherMaps.length ? otherMaps.map((m) => `- ${m.id}: "${m.question}"`).join('\n') : '(none)',
+    ...(wordsOnly ? [] : ['## Other maps in this repo', otherMaps.length ? otherMaps.map((m) => `- ${m.id}: "${m.question}"`).join('\n') : '(none)', '']),
+    '## Answer first; read only what you need',
+    '- If the map and the code above answer the question fully and precisely, answer straight away, without reading anything.',
+    '- If the answer depends on code that isn\'t shown (an exact value, a condition, what happens in a case the map doesn\'t draw), read just enough to answer it exactly, then answer.',
+    '- Set `readCode` to true if you read any file for this answer.',
+    '- Keep each claim to what you have seen. If a wider case (other agents, other steps, other cases) isn\'t shown, leave it out rather than reading more to cover it.',
+    ...(wordsOnly ? ['', '## This question is about a different part of the app than the map shows', 'They chose an answer in words rather than a new map. Answer it from the code, and leave out everything but `concept`, `refs`, `moves` and `notes`: nothing will be drawn on this map. Use `refs` and `moves` only for ids on this map that really matter to the answer (often none).'] : []),
     '',
-    '## First decide how to handle it (`route`)',
-    '- `answer`: the map and the excerpts fully answer it, without guessing about code you can\'t see. Then answer below.',
-    '- `code`: it\'s about what this map shows (the same feature, or something its boxes lead to or come from), but answering needs code that isn\'t shown, or they ask for a change or fix, or a good answer would add boxes or arrows to this map. Say in `missing`, in one sentence, what you would need to look at, and leave the answer fields empty. Someone with the whole repo picks it up from there.',
-    '- `elsewhere`: it\'s about a different part of the app that this map doesn\'t touch, so adding it here would bolt an unrelated area onto this map. Put in `newQuestion` their question in their own words, filling in only what it needs to make sense without this conversation ("it" becomes what it refers to). Don\'t add a route, function or detail they didn\'t ask about: the new map answers exactly what this says, so anything you add narrows it. If one of the other maps above already covers it, put that map\'s id in `existingMap`. Leave the answer fields empty. They\'ll be asked whether to make a new map. Only use this when the question really is about something else; when in doubt, use `code`.',
-    '',
-    '## How to answer (when `route` is `answer`)',
-    ...ANSWER_STYLE,
-    '- For `notes` you can only point at lines in the excerpts above: the number before `|` is the line. If the lines that answer it aren\'t there, that is a reason to route to `code`.',
-    '- `moves`: `focus` on the most relevant id; `highlight` the ids that make up the path that answers the question.',
-  ].join('\n');
-}
-
-export function explainerPrompt(
-  map: CodeMap,
-  report: CheckReport,
-  selection: readonly SelectionLine[],
-  question: string,
-  missing = '',
-  wordsOnly = false,
-  earlier: readonly EarlierTurn[] = [],
-): string {
-  if (wordsOnly) {
-    return [
-      'You answer questions about a codebase for someone semi-technical. You can Read, Grep and Glob the repo; you cannot edit anything.',
-      '',
-      ...questionContext(map, report, selection, question),
-      '',
-      ...conversationSoFar(earlier),
-      '## This question is about a different part of the app than the map shows',
-      'They chose an answer in words rather than a new map. Explore the code to answer it, but leave out `add` and `fix`: nothing will be drawn on this map. Use `refs` and `moves` only for ids on this map that really matter to the answer (often none).',
-      '',
-      '## How to answer',
-      ...ANSWER_STYLE,
-    ].join('\n');
-  }
-  return [
-    'You answer questions about a code map for someone semi-technical. You can Read, Grep and Glob the repo; you cannot edit anything.',
-    '',
-    ...questionContext(map, report, selection, question),
-    ...(map.view === 'journey' ? ['', '## This map is a journey', 'It shows only what a person sees and does. Anything you add must be the same: `kind` is `screen`, `action` or `choice`, and no boxes for what goes on behind the screen. Say that part in words. A box or arrow you add off the main path carries the `branch` it is on (an existing branch\'s name, or a new short one in the person\'s words); one on the main path carries none.'] : []),
-    ...(map.since ? ['', '## This map shows a change', `It compares the code as it is now with commit ${map.since.slice(0, 12)}, and a program marks what is new or different since then. Anything you add is compared the same way, so don't mark it yourself. Only code that was deleted since that commit gets \`"removed": true\`, citing its lines as they were then (an arrow to or from a removed box is removed too). A box you add that changed since gets \`before\` and \`after\`: what it did then and does now, a few words each.`] : []),
-    ...(missing ? ['', `## Why the map alone wasn't enough\n${missing}`] : []),
-    '',
-    ...conversationSoFar(earlier),
     '## How to answer',
     ...ANSWER_STYLE,
-    '- If the map doesn\'t cover it, explore. Put what you found in `add` (new areas, nodes, edges or absences with evidence, same rules as the map; ids must be new) only when it belongs to the flow this map follows and seeing it drawn helps answer the question. If the answer is a fact you can say in words, or about something beside the flow, leave `add` empty. Connect new boxes to existing ones with arrows where the code really connects them.',
     '- `moves`: `focus` on the most relevant id; `highlight` the ids that make up the path that answers the question.',
-    '- If they ask what a change would look like, how you would do something, or for a plan, without asking you to make it: draw it on the map as proposals (see Proposals). New boxes and arrows go in `add` with `proposed`; for a box or arrow already on the map that would change or go, put `{ "id": "<its id>", "proposed": { "kind": "change" | "remove", "note": "…" } }` in `propose`. Say in the answer what the proposal is; nothing is edited.',
-    '- If they ask you to make a change, don\'t edit (you can\'t). Propose a `fix`: illuminate shows it to them on the map, and if they approve, illuminate applies exactly your edits and re-checks the map. So describe it as a proposal waiting for their approval, never as something for them to apply by hand.',
-    '- The `fix`: `summary` in plain words; `edits` as exact replacements (`find` copied exactly from the file, occurring once; `replace` is the new text); `creates` for new files. If the fix creates a connection between two boxes, fill `connects` with `from`, `to`, a short `label`, and `evidenceFile` + `evidenceText` (text that will appear in the new code). Keep fixes small and in the style of the surrounding code.',
-    '- When the question is about what the person sees at a step ("what does this look like?", "where is that button?"), answer with a picture: put `{ "node": "<box id>", "screen": { … } }` in `screens`, for a box already on the map or one in `add` (see Screens below). In an answer a wireframe can only use a page already in the map\'s `pages`; when the map has no page for it, a sketch of the component will do. Otherwise leave `screens` out: most questions don\'t need one.',
-    '',
-    ...EVIDENCE_RULES,
-    '',
-    ...BRANCH_RULES,
-    '',
-    ...PROPOSAL_RULES,
-    '',
-    ...SCREEN_RULES,
+    ...(wordsOnly ? [] : [
+      '',
+      '## What can come with your answer',
+      'Always answer in `concept`. Any of these can come with it, in any combination; most answers need none. Each is checked against the code before it is shown, and what fails is left out.',
+      '- `add`: more detail drawn on this map (new areas, nodes, edges or absences with evidence; see Drawing on this map below; ids must be new), only when it belongs to the flow this map follows and seeing it drawn helps answer the question. More detail on something already on the map (between two steps, a case it doesn\'t show, a step or two inside a box) is drawn here, not as a map of its own. A fact you can say in words stays in words. Connect new boxes to existing ones with arrows where the code really connects them.',
+      '- `ways`: when the answer is another way through what the map shows (a kind of user or a role, a case or an input, an error path), draw it as a way through (see Ways through): new boxes and arrows on it carry its `branch`, and boxes and arrows already on the map that it passes through go in `ways` as `{ "id": "<its id>", "branch": "<the same name>" }`. What every way shares carries none. If the map already names other ways, use their names where yours is the same way. They can switch each way on and off, so name it the way they would ("Admin", "Payment fails").',
+      '- `propose`: if they ask what a change would look like, how you would do something, or for a plan, without asking you to make it, draw it as proposals (see Proposals). New boxes and arrows go in `add` with `proposed`; for a box or arrow already on the map that would change or go, put `{ "id": "<its id>", "proposed": { "kind": "change" | "remove", "note": "…" } }` in `propose`. Say in the answer what the proposal is; nothing is edited.',
+      '- `fix`: only if they ask you to make a change. You can\'t edit, so propose one: illuminate shows it to them on the map, and if they approve, applies exactly your edits and re-checks the map. Describe it as a proposal waiting for their approval, never as something for them to apply by hand. `summary` in plain words; `edits` as exact replacements (`find` copied exactly from the file, occurring once; `replace` is the new text); `creates` for new files. If the fix creates a connection between two boxes, fill `connects` with `from`, `to`, a short `label`, and `evidenceFile` + `evidenceText` (text that will appear in the new code). Keep fixes small and in the style of the surrounding code.',
+      '- `screens`: when the question is about what the person sees at a step ("what does this look like?", "where is that button?"), put `{ "node": "<box id>", "screen": { … } }` here, for a box already on the map or one in `add` (see Screens below). A wireframe can only use a page already in the map\'s `pages`; when the map has no page for it, a sketch of the component will do.',
+      '- `suggest`: a map of its own, when one would show it better than words or a few boxes added here: a different part of the app that this map doesn\'t touch, or everything inside one box or area as a whole ("walk me through X", "what happens inside X", "what does the person go through in here"). Give `question` and a `title` of 3 to 6 plain words naming it (shown on its button, like "How the update check works"): `question`, for a different part of the app, their question in their own words, filling in only what it needs to make sense on its own (don\'t narrow it); for an inside, what happens inside it. Put the box\'s id in `box` (or the area\'s in `area`) when it is the inside of one on this map. If one of the other maps above already covers it, put that map\'s id in `existingMap`. For a map of its own that carries on from this one or goes deeper into part of it, put the ids of the boxes on this map where it starts, ends or goes deeper in `near`, so the two maps link to each other. Set `kind` to the kind of map that would show it best: `flow` (the usual map of steps across areas), `journey` (what a person sees and does, screen by screen) or `timeline` (parties taking turns, where the order between them is the point). It comes under your answer as a suggestion they can take up, so still answer the question in `concept` as well as you can. It shows as a button under your answer, so do not point to it, or to other maps, in `concept`. When they ask for a new or separate map, always suggest one.',
+      '',
+      '## Drawing on this map',
+      'What you `add` is drawn beside what is already there, so write it the way the map was written:',
+      '- As few boxes as answer the question: usually 1 to 3, never more than 4. A box goes in an area already on the map when it belongs there; add an area only for a part of the app the map has no area for.',
+      '- Connect each new box to a box on the map (directly, or through another new box that is), so it reads as part of the flow.',
+      ...DRAWING_RULES,
+      ...(map.view === 'journey' ? [] : [KIND_RULE]),
+      '',
+      ...EVIDENCE_RULES,
+      '',
+      ...BRANCH_RULES,
+      '',
+      ...PROPOSAL_RULES,
+      '',
+      ...SCREEN_RULES,
+    ]),
   ].join('\n');
 }

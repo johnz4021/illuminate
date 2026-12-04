@@ -130,6 +130,12 @@ export const Node = z.object({
    */
   before: z.string().min(1).max(60).optional(),
   after: z.string().min(1).max(60).optional(),
+  /**
+   * Only on a map of a change, for a box that changed so much that its name doesn't fit what it was: its name at that
+   * commit. The Before view shows it in place of `name`. Optional; like `before`, shown only on a box the checker marks
+   * changed.
+   */
+  nameBefore: z.string().min(1).max(80).optional(),
 });
 
 export const Edge = z.object({

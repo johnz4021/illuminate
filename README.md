@@ -102,7 +102,8 @@ says so and you ask in the Codex chat instead.
 
 ## On the map
 
-- **Take the walkthrough.** A few stops, starting with the answer to your question.
+- **The walkthrough starts on its own** the first time you open a map: an overview that answers your question, then
+  a few stops through the map. Take it again from the bar at the bottom.
 - **Click any box or arrow** to see what it does and the code behind it, with a link that opens the file in your editor.
 - **Ask a follow-up** in the box at the bottom, or select something first and ask about that. The answer lights up the
   part of the map it's about, and adds to the map when seeing it drawn helps, checked like the rest.

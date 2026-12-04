@@ -61,3 +61,5 @@
 .box-bubble:has(.code-view) { width: 600px; }
 .box-bubble:has(.code-view) > .card-selected { max-height: min(var(--bubble-cap, 70vh), var(--bubble-max, 70vh)); }
 .box-bubble .code-lines { max-height: min(46vh, 520px); font-size: 12px; }
+/* The code an answer points at is folded away under the reply until opened. */
+.answer-code-toggle { justify-self: start; align-self: start; }

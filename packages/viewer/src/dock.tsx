@@ -47,9 +47,11 @@ export function Dock({ map, mapId, tour, onTour, selected, hint = false, onHintD
       {walk && (
         <section className="dock-part dock-walk" aria-label="Walkthrough">
           <h2 className="dock-title">Walkthrough</h2>
-          {hint && <Hint place="up" text="Steps through the answer, one part at a time." onClose={onHintDone} />}
+          {hint && <Hint place="up" text="The walkthrough is here when you want it again." onClose={onHintDone} />}
           <button className={toured ? 'dock-start' : 'dock-start glow'} onClick={() => onTour(0)}>
-            Take the walkthrough <span className="muted">{stops} {stops === 1 ? 'stop' : 'stops'}</span>
+            {stops > 1
+              ? <>Take the walkthrough <span className="muted">{stops - 1} {stops === 2 ? 'stop' : 'stops'}</span></>
+              : 'Show the overview'}
           </button>
         </section>
       )}

@@ -164,7 +164,12 @@ export function sceneOf(map: CodeMap, layout: Layout, links: readonly (Link & { 
 const END = 16;
 /** The room a map has on a laptop screen: the page's width, and its height between the top bar and the dock. */
 const SCREEN = { w: 1400, h: 620 };
-export const WEIGHTS = { under: 4, stacked: 3, hidden: 3, clash: 3, crossings: 2, detours: 1.5, fit: 20 };
+export const WEIGHTS = { under: 4, stacked: 3, hidden: 3, clash: 3, crossings: 2, detours: 1.5, fit: 20, unreadable: 40 };
+/**
+ * Shrunk below this, a map's words are too small to read (box names 9px, their code 7px), which no tidiness makes up for: every bit further
+ * costs `unreadable` on top of `fit`. A map wrapped onto rows with a few crossings beats one strip at a third of its size.
+ */
+export const READABLE = 0.6;
 
 export function measureScene(s: Scene): LayoutScore {
   const inside = (p: P, b: Rect, m = 3) => p.x > b.x + m && p.x < b.x + b.w - m && p.y > b.y + m && p.y < b.y + b.h - m;
@@ -234,7 +239,7 @@ export function measureScene(s: Scene): LayoutScore {
 
   const fit = Math.min(1, SCREEN.w / Math.max(1, s.width), SCREEN.h / Math.max(1, s.height));
   const w = WEIGHTS;
-  const score = w.under * under + w.stacked * stacked + w.hidden * s.hidden + w.clash * clash + w.crossings * crossings.length + w.detours * detours + w.fit * (1 - fit);
+  const score = w.under * under + w.stacked * stacked + w.hidden * s.hidden + w.clash * clash + w.crossings * crossings.length + w.detours * detours + w.fit * (1 - fit) + w.unreadable * Math.max(0, READABLE - fit);
   return { crossings: crossings.length, under, stacked, hidden: s.hidden, clash, detours, fit: Math.round(fit * 100) / 100, score: Math.round(score * 10) / 10 };
 }
 

@@ -1,8 +1,8 @@
-// First-time hints: a small bubble pointing at a control people missed on their first maps (testers didn't notice the
-// walkthrough, or the Before / After switch on a map of a change). Each hint is shown once, ever: it is remembered as
-// seen as soon as it appears, and on that map it stays until the control is used or the bubble is closed. At most one
-// is on screen: the walkthrough's comes first, on the first map of someone who has never taken one (it is how any map is
-// read); the version switch's (a change or a proposal) shows once that is put away or the walkthrough has run.
+// First-time hints: a small bubble pointing at a control people missed on their first maps (the Before / After switch
+// on a map of a change), or need to find again (the walkthrough, which starts by itself on a map's first open, toured.ts:
+// once they leave it, its hint says where it is). Each hint is shown once, ever: it is remembered as seen as soon as it
+// appears, and on that map it stays until the control is used or the bubble is closed. At most one is on screen: the
+// walkthrough's comes first; the version switch's (a change or a proposal) shows once that is put away.
 import { useEffect, useState } from 'react';
 
 export type HintId = 'walkthrough' | 'versions';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseToured, withToured } from '../src/toured';
+import { parseToured, startsTour, withToured } from '../src/toured';
 
 describe('the maps whose walkthrough was taken', () => {
   it('reads nothing from a missing or broken value', () => {
@@ -16,5 +16,13 @@ describe('the maps whose walkthrough was taken', () => {
 
   it('drops the oldest past the cap', () => {
     expect(withToured(['a', 'b', 'c'], 'd', 3)).toEqual(['b', 'c', 'd']);
+  });
+
+  it('starts the walkthrough by itself only on a map whose walkthrough was never taken here', () => {
+    expect(startsTour([], 'm1', 4, false)).toBe(true);
+    expect(startsTour(['m0'], 'm1', 4, false)).toBe(true);
+    expect(startsTour(['m1'], 'm1', 4, false)).toBe(false); // reopened
+    expect(startsTour([], 'm1', 0, false)).toBe(false); // no walkthrough
+    expect(startsTour([], 'm1', 4, true)).toBe(false); // arriving through a box's inside
   });
 });

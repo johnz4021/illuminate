@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Agent, AgentRequest } from '../src/agent';
-import { MAP_SCHEMA, QUICK_ANSWER_SCHEMA } from '../src/schemas';
+import { MAP_SCHEMA } from '../src/schemas';
 import { startServer } from '../src/server';
 import { CODEX } from '../src/host';
 import { tooOldOnPage } from '../src/hosts/codex';
@@ -83,13 +83,18 @@ const agent: Agent = async (req) => {
   }
   // Only the question itself (the line after "## Their question"), not the instructions around it.
   const q = req.prompt.slice(req.prompt.indexOf('## Their question')).split('\n')[1] ?? '';
-  // The map-only first try: questions about where things run or changes need the code; anything else is on the map.
-  if (req.schema === QUICK_ANSWER_SCHEMA) {
+  // Billing isn't part of this map (or this app): answered briefly, with a new map suggested under the answer.
+  if (/invoice|bill/i.test(q)) {
     await sleep(600);
-    // Billing isn't part of this map (or this app): the "different part of the app" card.
-    if (/invoice|bill/i.test(q)) return { output: { route: 'elsewhere', newQuestion: 'How does the app bill patients and send invoices?' }, sessionId: null, cost: 0 };
-    if (/how would|what would|plan|propos/i.test(q)) return { output: { route: 'code', missing: 'What the change would touch.' }, sessionId: null, cost: 0 };
-    if (/make|change|fix|right away|immediately|where|when|run/i.test(q)) return { output: { route: 'code', missing: 'Code the map doesn\'t show.' }, sessionId: null, cost: 0 };
+    return {
+      output: {
+        concept: 'Billing isn\'t part of this map: it follows a patient converting, and nothing here sends invoices.',
+        refs: [],
+        suggest: { question: 'How does the app bill patients and send invoices?', title: 'Billing and invoices', kind: 'flow' },
+      },
+      sessionId: null,
+      cost: 0,
+    };
   }
   // A plan, not a request to make the change: drawn on the map as a proposal, on top of the code as it is.
   if (/how would|what would|plan|propos/i.test(q)) {
@@ -155,7 +160,6 @@ const agent: Agent = async (req) => {
   return {
     output: {
       concept: 'This is where the app tells the rest of the system that a patient just enrolled, so other parts can react, for example by sending the welcome email. Right now nothing is listening, so that reaction never happens.',
-      route: 'answer',
       refs: ['s4', 'miss'],
       moves: { focus: 's4', highlight: ['s4', 'miss', 'u1'] },
       // Lines the answer points at: shown as code under the reply, each note beside its line.

@@ -152,7 +152,7 @@ What happens behind every map:
    anything and ask, as a conversation: replies are short and lead with the answer, and the map does the explaining (each reply
    lights up what it's about). Claude explores further when the map isn't enough; what it finds is drawn only if it
    passes the checker. When the question is about the code itself ("what's in this payload?"), the answer comes with
-   the lines that show it, each with a note.
+   the lines that show it, each with a note, folded away under the reply until you open them.
 4. **Fix from the map.** Ask for a change and Claude proposes a fix, drawn as a green dashed arrow next to the exact diff.
    Nothing changes until you approve. Then illuminate writes exactly that change (refusing if the files changed since),
    re-checks the map, and offers Undo.

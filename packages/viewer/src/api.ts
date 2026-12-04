@@ -1,5 +1,5 @@
 // Talking to the local illuminate server. The token comes from the link illuminate printed (`?t=…`) and goes on every call.
-import type { Answer, CheckReport, CodeMap, CodeView, MapMeta, PageAgent, Selection, ServerEvent } from './types';
+import type { Answer, CheckReport, CodeMap, CodeView, Insides, MapKind, MapMeta, PageAgent, Selection, ServerEvent } from './types';
 
 function readToken(): string {
   const fromUrl = new URLSearchParams(location.search).get('t');
@@ -37,7 +37,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
-export type JobInfo = { kind: 'make' | 'ask'; question: string; progress: string[] };
+export type JobInfo = { kind: 'make' | 'ask'; question: string; progress: string[]; /** When it started (epoch ms; missing from older servers). */ startedAt?: number };
 export type MapPayload = {
   meta: MapMeta | null;
   map: CodeMap | null;
@@ -49,6 +49,8 @@ export type MapPayload = {
   fixes?: Record<string, { status: 'proposed' | 'applied'; edgeId?: string | null; closed?: string[]; undoable?: boolean }>;
   /** Who does the model work, and where questions are asked (missing from an older server: Claude, on the page). */
   agent?: PageAgent;
+  /** Which boxes open into a map of their inside, and which insides are drawn or being drawn (missing from an older server). */
+  insides?: Insides;
 };
 
 export const api = {
@@ -56,6 +58,9 @@ export const api = {
   get: (id: string) => call<MapPayload>('GET', `/api/maps/${encodeURIComponent(id)}`),
   /** `parent`: the map whose question this new map grew out of. */
   make: (question: string, parent?: string) => call<{ id: string }>('POST', '/api/maps', { question, parent }),
+  /** Go inside a box: the map of its inside, made now unless it is drawn or being drawn already. */
+  /** Draw (or find) the map inside a box or an area: their question, if they typed one, and the kind of map they chose. */
+  inside: (id: string, what: { box?: string; area?: string; question?: string; kind?: MapKind }) => call<{ id: string }>('POST', `/api/maps/${encodeURIComponent(id)}/inside`, what),
   /** Their choice for a question about a different part of the app: a new map, or an answer in words. */
   offer: (id: string, answerId: string, choice: 'map' | 'words') =>
     call<{ id?: string; ok: true }>('POST', `/api/maps/${encodeURIComponent(id)}/answers/${encodeURIComponent(answerId)}/offer`, { choice }),

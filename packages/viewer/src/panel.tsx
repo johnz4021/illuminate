@@ -10,6 +10,7 @@ import { AnswerCode, ItemCode, useCodeShown, useDiffShown } from './code';
 import { ScreenView, screenOf } from './screen';
 import { Markdown } from './markdown';
 import { splitStep } from './step';
+import { InsideCard, kindTag, short, shownAs } from './submap-view';
 import { followTarget, latestBelow } from './follow';
 import { loopCycle } from './layout';
 import { layersOf, type Action, type FixState, type State } from './state';
@@ -48,7 +49,7 @@ function checkOf(report: CheckReport | null, id: string): ClaimCheck | { status:
   return report.nodes[id] ?? report.edges[id] ?? (report.absences[id] ? { status: report.absences[id]!.status, reasons: report.absences[id]!.reasons } : null);
 }
 
-function Card({ eyebrow, title, children, tone, className }: { eyebrow?: string; title?: ReactNode; children: ReactNode; tone?: 'ai' | 'ok' | 'dead' | 'focus'; className?: string }) {
+function Card({ eyebrow, title, children, tone, className }: { eyebrow?: ReactNode; title?: ReactNode; children: ReactNode; tone?: 'ai' | 'ok' | 'dead' | 'focus'; className?: string }) {
   return (
     <section className={cls('card', tone && `card-${tone}`, className)}>
       {eyebrow && <div className="eyebrow">{eyebrow}</div>}
@@ -70,6 +71,23 @@ function Chips({ map, ids, onPick }: { map: CodeMap; ids: { id: string; status: 
       ))}
     </div>
   );
+}
+
+/** A time as Claude Code shows it: "12s", "1m 05s". */
+export const duration = (ms: number): string => {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, '0')}s`;
+};
+
+/** How long the job has been going, ticking each second (from when the server started it, so a reload keeps counting). */
+function Elapsed({ since }: { since?: number }) {
+  const [start] = useState(() => since ?? Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <span className="elapsed">{duration(now - (since ?? start))}</span>;
 }
 
 function Progress({ lines, working }: { lines: string[]; working: boolean }) {
@@ -131,11 +149,14 @@ export type PanelProps = {
   onFix: (fixId: string, action: 'approve' | 'reject' | 'undo') => void;
   onFocus: (id: string) => void;
   onOffer: (answerId: string, choice: 'map' | 'words') => void;
+  /** Go inside a box whose inside is drawn (a reply about a box's inside offers it). */
+  /** Go inside a box, or an area (`area`). */
+  onInside: (box: string, area?: boolean) => void;
   /** The question box, at the bottom of the conversation. */
   composer: ReactNode;
 };
 
-export function Panel({ state: s, dispatch, onFix, onFocus, onOffer, composer }: PanelProps) {
+export function Panel({ state: s, dispatch, onFix, onFocus, onOffer, onInside, composer }: PanelProps) {
   const map = s.map;
   const job = s.job;
   const scroller = useRef<HTMLDivElement>(null);
@@ -197,7 +218,7 @@ export function Panel({ state: s, dispatch, onFix, onFocus, onOffer, composer }:
       <aside className="panel">
         <div className="panel-scroll">
           {job && (
-            <Card eyebrow="Making your map" title={job.question} tone="ai">
+            <Card eyebrow={<>Making your map · <Elapsed since={job.startedAt} /></>} title={job.question} tone="ai">
               <Progress lines={job.progress} working />
             </Card>
           )}
@@ -207,7 +228,7 @@ export function Panel({ state: s, dispatch, onFix, onFocus, onOffer, composer }:
     );
   }
 
-  const selected = [...s.selection.nodes, ...s.selection.edges, ...s.selection.absences];
+  const selected = [...s.selection.areas, ...s.selection.nodes, ...s.selection.edges, ...s.selection.absences];
   const layers = layersOf(s);
   const allHidden = layers.length > 0 && layers.every((l) => !l.visible);
 
@@ -225,13 +246,13 @@ export function Panel({ state: s, dispatch, onFix, onFocus, onOffer, composer }:
         {s.error && <div className="banner banner-dead" role="alert">{s.error}<button className="link-btn" onClick={() => dispatch({ type: 'error', message: null })}>Dismiss</button></div>}
 
         {s.answers.map((a) => (
-          <Turn key={a.id} answer={a} state={s} dispatch={dispatch} onFix={onFix} onFocus={onFocus} onOffer={onOffer} />
+          <Turn key={a.id} answer={a} state={s} dispatch={dispatch} onFix={onFix} onFocus={onFocus} onOffer={onOffer} onInside={onInside} />
         ))}
 
         {job?.kind === 'ask' && (
           <article className="turn">
             <You question={job.question} />
-            <Card eyebrow={`${s.agent.name} is working`} tone="ai">
+            <Card eyebrow={<>{s.agent.name} is working · <Elapsed since={job.startedAt} /></>} tone="ai">
               <Progress lines={job.progress} working />
             </Card>
           </article>
@@ -274,12 +295,12 @@ function You({ question: asked, about }: { question: string; about?: string }) {
 }
 
 /** One question and everything that came back for it. */
-function Turn({ answer: a, state: s, dispatch, onFix, onFocus, onOffer }: { answer: Answer; state: State; dispatch: Dispatch<Action>; onFix: PanelProps['onFix']; onFocus: (id: string) => void; onOffer: PanelProps['onOffer'] }) {
+function Turn({ answer: a, state: s, dispatch, onFix, onFocus, onOffer, onInside }: { answer: Answer; state: State; dispatch: Dispatch<Action>; onFix: PanelProps['onFix']; onFocus: (id: string) => void; onOffer: PanelProps['onOffer']; onInside: PanelProps['onInside'] }) {
   const map = s.map!;
   const fix = a.fix ? s.fixes[a.fix.id] ?? null : null;
   // During the walkthrough the map shows its stop, so no reply is lit, and each can be shown (which ends it).
   const lit = a.id === s.shown && s.tour === null;
-  const about = [...(a.selection.nodes ?? []), ...(a.selection.edges ?? []), ...(a.selection.absences ?? [])].map((id) => nameOf(map, id)).join(', ');
+  const about = [...(a.selection.areas ?? []).map((id) => map.areas.find((x) => x.id === id)?.label ?? id), ...[...(a.selection.nodes ?? []), ...(a.selection.edges ?? []), ...(a.selection.absences ?? [])].map((id) => nameOf(map, id))].join(', ');
   const layer = layersOf(s).find((l) => l.answerId === a.id);
   const fixProblems = a.problems.filter((x) => x.startsWith('The proposed fix'));
   const otherProblems = a.problems.filter((x) => !x.startsWith('The proposed fix'));
@@ -291,18 +312,19 @@ function Turn({ answer: a, state: s, dispatch, onFix, onFocus, onOffer }: { answ
   return (
     <article className="turn">
       <You question={a.question} about={about || undefined} />
-      {a.offer ? (
+      {/* Saved before every reply came with an answer: the offer of a new map on its own. */}
+      {a.offer && !a.concept ? (
         <OfferCard answer={a} busy={!!s.job} agent={s.agent} onOffer={onOffer} />
       ) : (
         <section className={cls('card', 'reply', lit && 'card-focus')}>
           <div className="reply-meta">
-            <span>{a.source === 'map' ? 'From the map' : 'Looked in the code'}</span>
+            <span>{a.source === 'map' ? 'From the map' : 'Looked in the code'}{a.ms !== undefined && <span title="From the question to the reply"> · {a.ms < 1000 ? 'under 1s' : duration(a.ms)}</span>}</span>
             {onMap && (lit
               ? <span className="reply-lit">Lit on the map</span>
               : <button className="link-btn small" onClick={() => dispatch({ type: 'show', answerId: a.id })}>Show on the map</button>)}
           </div>
           <Markdown text={a.concept} className="depth-text" />
-          {(a.notes ?? []).length > 0 && <AnswerCode mapId={s.mapId} answerId={a.id} stamp={s.report} />}
+          {(a.notes ?? []).length > 0 && <AnswerCode mapId={s.mapId} answerId={a.id} count={a.notes!.length} stamp={s.report} />}
           {(a.screens ?? []).map((id) => {
             const show = screenOf(s.report, id);
             return show ? <ScreenView key={id} show={show} name={nameOf(map, id)} /> : null;
@@ -320,13 +342,17 @@ function Turn({ answer: a, state: s, dispatch, onFix, onFocus, onOffer }: { answ
           )}
           {layer && (
             <div className="reply-added">
-              <span>Added {layer.ids.length} to the map</span>
+              <span>{addedSays(layer)}</span>
               <button className="link-btn small" onClick={() => dispatch({ type: 'layer', answerId: a.id, visible: !layer.visible })}>{layer.visible ? 'Hide' : 'Show'}</button>
             </div>
           )}
           {otherProblems.length > 0 && (
             <details className="problems-box"><summary>{otherProblems.length} thing{otherProblems.length === 1 ? '' : 's'} Claude found but couldn't confirm or show</summary><ul className="problems">{otherProblems.map((x) => <li key={x}>{x}</li>)}</ul></details>
           )}
+          {/* Last, under everything the answer brought: a map of its own, if one would show it better. Nothing is drawn until they ask. */}
+          {a.inside && map.nodes.some((n) => n.id === a.inside) && <InsideCard mapId={s.mapId} box={a.inside} name={nameOf(map, a.inside)} insides={s.insides} agent={s.agent} question={a.question} kind={a.kind ?? null} onOpen={() => onInside(a.inside!)} />}
+          {a.insideArea && map.areas.some((x) => x.id === a.insideArea) && <InsideCard mapId={s.mapId} box={a.insideArea} area name={map.areas.find((x) => x.id === a.insideArea)!.label} insides={s.insides} agent={s.agent} question={a.question} kind={a.kind ?? null} onOpen={() => onInside(a.insideArea!, true)} />}
+          {a.offer && <SuggestLine answer={a} agent={s.agent} onOffer={onOffer} />}
         </section>
       )}
       {fix && <FixCard fix={fix} map={map} onApprove={() => onFix(fix.proposal.id, 'approve')} onReject={() => onFix(fix.proposal.id, 'reject')} onUndo={() => onFix(fix.proposal.id, 'undo')} />}
@@ -337,24 +363,44 @@ function Turn({ answer: a, state: s, dispatch, onFix, onFocus, onOffer }: { answ
   );
 }
 
-/** "This looks like a different part of the app": a new map for it (or the one that already covers it), or words. */
-// When questions are asked in the agent's chat, nothing would pick up work started here, so the new map is asked for there.
+/**
+ * Under a reply: a map of its own that would show it better, made only if they ask. One button: open the saved map that
+ * covers it, or make the new one (and when they asked for a new map and a saved one covers it, both). Named in a few
+ * words (`title`, or the question cut short); the whole question is in its tooltip.
+ */
+function SuggestLine({ answer, agent, onOffer }: { answer: Answer; agent: PageAgent; onOffer: PanelProps['onOffer'] }) {
+  const o = answer.offer!;
+  const name = o.title ?? short(o.existing?.question ?? o.question);
+  if (o.status === 'mapped') {
+    return o.mapId ? <div className="suggest-line"><a className="suggest-btn" href={pageUrl(o.mapId)} title={o.question}>↗ Open “{name}”</a></div> : null;
+  }
+  if (o.status !== 'pending') return null;
+  const make = <button className={o.existing ? 'link-btn small' : 'suggest-btn'} title={o.question} onClick={() => onOffer(answer.id, 'map')}>{o.existing ? 'Make a new one' : <>+ New map: {name}{kindTag(answer.kind)}</>}</button>;
+  return (
+    <div className="suggest-line">
+      {o.existing && <a className="suggest-btn" href={pageUrl(o.existing.id)} title={o.existing.question}>↗ Open “{name}”</a>}
+      {asksInChat(agent) ? (!o.existing && <span className="muted small">For a map of “{name}”, ask for a new map in the {agent.name} chat.</span>) : (!o.existing || o.asked) && make}
+    </div>
+  );
+}
+
 function OfferCard({ answer, busy, agent, onOffer }: { answer: Answer; busy: boolean; agent: PageAgent; onOffer: (answerId: string, choice: 'map' | 'words') => void }) {
   const o = answer.offer!;
+  const eyebrow = o.asked ? 'A map of its own' : 'A different part of the app';
   if (o.status === 'mapped') {
     return (
-      <Card eyebrow="A different part of the app">
+      <Card eyebrow={eyebrow}>
         <p className="muted">You made a new map for this.</p>
         {o.mapId && <div className="btns"><a className="btn primary" href={pageUrl(o.mapId)}>Open it</a></div>}
       </Card>
     );
   }
   if (o.status === 'answered') {
-    return <Card eyebrow="A different part of the app"><p className="muted">Answered in words, below.</p></Card>;
+    return <Card eyebrow={eyebrow}><p className="muted">Answered in words, below.</p></Card>;
   }
   return (
-    <Card eyebrow="A different part of the app" tone="ai">
-      <p>This is about a different part of the app than this map shows.</p>
+    <Card eyebrow={eyebrow} tone="ai">
+      <p>{o.asked ? `A new map for “${o.question}”${shownAs(answer.kind)}.` : `This is about a different part of the app than this map shows. A new map would answer it${shownAs(answer.kind)}.`}</p>
       {o.existing && <p>There's already a map for it: “{o.existing.question}”.</p>}
       {asksInChat(agent) ? (
         <>
@@ -375,11 +421,31 @@ function OfferCard({ answer, busy, agent, onOffer }: { answer: Answer; busy: boo
 
 /** What a selected box or arrow is, shown in a bubble beside it on the map (`bubble.tsx`), not in the conversation. */
 // Selecting it already puts it in the question box (a chip there), so the bubble has no ask button of its own.
-export function Selected({ mapId, map, report, ids, onClose }: { mapId: string; map: CodeMap; report: CheckReport | null; ids: string[]; onClose: () => void }) {
+/** What a reply drew on the map, in words: what it added, and the ways through it drew over what was there. */
+function addedSays(layer: { ids: string[]; ways: { branch: string }[] }): string {
+  const names = [...new Set(layer.ways.map((w) => w.branch))].map((n) => `“${n}”`);
+  const ways = names.length ? `the ${names.length === 1 ? 'way' : 'ways'} ${names.join(' and ')}` : '';
+  if (!layer.ids.length) return `Drew ${ways} on the map`;
+  return ways ? `Added ${layer.ids.length} to the map, and ${ways}` : `Added ${layer.ids.length} to the map`;
+}
+
+export function Selected({ mapId, map, report, ids, area, onClose, extra }: { mapId: string; map: CodeMap; report: CheckReport | null; ids: string[]; area?: string; onClose: () => void; extra?: ReactNode }) {
   const [codeShown, setCodeShown] = useCodeShown();
   const [diffShown, setDiffShown] = useDiffShown();
   const [jump, setJump] = useState<{ at: string; n: number } | null>(null);
   const close = <button className="card-close" aria-label="Close" title="Close (Esc)" onClick={onClose}>×</button>;
+  // A whole area: its steps, and what's in it (`extra`), when the code finds enough in it.
+  const picked = area ? map.areas.find((a) => a.id === area) : undefined;
+  if (picked) {
+    const steps = map.nodes.filter((n) => n.area === picked.id);
+    return (
+      <Card eyebrow="Area" title={picked.label} className="card-selected">
+        {close}
+        <p className="muted small">{steps.length === 1 ? 'One step' : `${steps.length} steps`}: {steps.map((n) => n.name).join(', ')}.</p>
+        {extra}
+      </Card>
+    );
+  }
   if (ids.length > 1) {
     return (
       <Card eyebrow={`Asking about ${ids.length} things`} className="card-selected">
@@ -405,6 +471,7 @@ export function Selected({ mapId, map, report, ids, onClose }: { mapId: string; 
     <Card eyebrow={what} title={nameOf(map, id)} tone={gap ? 'dead' : undefined} className="card-selected">
       {close}
       {node?.explain?.concept && <Markdown text={node.explain.concept} className="depth-text" />}
+      {extra}
       {edge && <LoopNote map={map} edgeId={edge.id} />}
       {node && screenOf(report, node.id) && <ScreenView show={screenOf(report, node.id)!} name={node.name} />}
       {proposal && (
@@ -425,8 +492,9 @@ export function Selected({ mapId, map, report, ids, onClose }: { mapId: string; 
             {/* The diff can be long, so it starts closed, like the code. */}
             {change.diff && <button className="link-btn small" onClick={() => setDiffShown(!diffShown)}>{diffShown ? 'Hide what changed' : 'Show what changed'}</button>}
           </div>
-          {change.kind === 'changed' && (node?.before || node?.after) && (
+          {change.kind === 'changed' && (node?.before || node?.after || node?.nameBefore) && (
             <dl className="change-delta">
+              {node.nameBefore && <div><dt>Was</dt><dd>{node.nameBefore}</dd></div>}
               {node.before && <div><dt>Then</dt><dd>{node.before}</dd></div>}
               {node.after && <div><dt>Now</dt><dd>{node.after}</dd></div>}
             </dl>

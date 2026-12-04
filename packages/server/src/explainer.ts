@@ -1,14 +1,17 @@
-// Answering a question about a map, in up to two steps. First Claude answers from the map and the code around its
-// citations, with no tools: quick, and enough for many questions. If that isn't enough, Claude explores the repo. Anything
-// it adds must pass the checker or it isn't drawn; a requested change comes back as a validated fix proposal, never an edit.
+// Answering a question about a map, in one request. Claude gets the map, the code around its citations and the
+// conversation, with read-only tools, and answers straight away when that is enough, reading only what is missing. The
+// answer always comes; anything with it (more drawn on the map, a way through, a planned change, a fix, a map of its own)
+// is an optional extra the code checks: what it adds must pass the checker or it isn't drawn, a requested change comes
+// back as a validated fix proposal (never an edit), and a suggested map becomes Go inside or the offer of a new map.
 import * as crypto from 'node:crypto';
-import { addToMap, check, checkNotes, createBaseReader, createRepoReader, mapIds, parseMap, removeFromMap, settledProposals, type CheckReport, type CodeMap, type CodeNote, type Status } from '@illuminate/core';
+import { addToMap, check, checkNotes, createBaseReader, createRepoReader, mapIds, openable, openableAreas, parseMap, removeFromMap, settledProposals, type CheckReport, type CodeMap, type CodeNote, type OpenableOptions, type Status } from '@illuminate/core';
 import type { Agent, Progress } from './agent';
 import { proposeFix, type FixProposal } from './fixes';
-import { explainerPrompt, quickAnswerPrompt, type EarlierTurn, type SelectionLine } from './prompts';
-import { ANSWER_SCHEMA, QUICK_ANSWER_SCHEMA, RawAnswer, RawQuickAnswer } from './schemas';
+import { asksForNewMap, namedKind, type MapKind } from './kinds';
+import { answerPrompt, type EarlierTurn, type SelectionLine } from './prompts';
+import { ANSWER_SCHEMA, RawAnswer } from './schemas';
 
-export type Selection = { nodes?: string[]; edges?: string[]; absences?: string[] };
+export type Selection = { nodes?: string[]; edges?: string[]; absences?: string[]; areas?: string[] };
 export type RefStatus = { id: string; status: Status | 'unknown' };
 export type Answer = {
   id: string;
@@ -25,6 +28,12 @@ export type Answer = {
   /** Boxes whose picture of the screen this answer set (all confirmed). Missing on answers saved before screens existed. */
   screens?: string[];
   /**
+   * Boxes and arrows already on the map that a way through this answer drew passes through, and that way's name. Drawn
+   * only while the answer's layer is shown (the page applies them; the saved map is unchanged). Drawing only, so the
+   * checker ignores it, like `branch`. Missing on answers saved before ways could be added.
+   */
+  ways?: { id: string; branch: string }[];
+  /**
    * Lines of code the answer points at, each with what it says about that line. Only ones the checker found are kept,
    * and they are checked again whenever they are shown. Missing on answers saved before notes existed.
    */
@@ -32,23 +41,44 @@ export type Answer = {
   /** What was found but not drawn, and why; problems with a proposed fix. */
   problems: string[];
   fix: FixProposal | null;
-  /** `map`: answered from the map alone. `code`: Claude looked in the code. */
+  /** `map`: answered from the map and the code it cites. `code`: Claude read more of the code. Only labels the reply. */
   source: 'map' | 'code';
   /**
-   * Set when the question is about a different part of the app than this map covers: there's no answer yet, only the
-   * offer of a new map (or an existing one), or an answer in words. Missing on answers saved before offers existed.
+   * Set when a map of the whole inside of a box on this map was suggested (and the box can open): the box. Under the
+   * answer, the reply offers to go inside (draw it, or open it once drawn); nothing is drawn until they do.
+   */
+  inside?: string;
+  /** Like `inside`, for a whole area on this map: the area, whose inside is a map of its own. */
+  insideArea?: string;
+  /**
+   * The kind of map offered (a new map, or an inside): the one their words named, else Claude's pick. Said in plain
+   * words on the offer, and drawn that way if they take it. Missing on answers saved before kinds existed.
+   */
+  kind?: MapKind;
+  /**
+   * A new map suggested under the answer (or a saved one that covers it), made only if they take it up. Answers saved
+   * before every reply came with an answer have an empty `concept`: the offer was all there was, with an answer in words
+   * as the other choice.
    */
   offer?: Offer | null;
   cost: number;
+  /** How long it took, from the question to the reply (missing on answers saved before it was kept). */
+  ms?: number;
 };
 export type Offer = {
   /** The question as a new map would ask it. */
   question: string;
+  /** A few words naming it, for its button (older offers have none: the question is cut short instead). */
+  title?: string;
   /** A saved map that already covers it. */
   existing: { id: string; question: string } | null;
   status: 'pending' | 'mapped' | 'answered';
   /** The map made for it, once they said yes. */
   mapId: string | null;
+  /** They asked for a map of its own (rather than asking about another part of the app). */
+  asked?: boolean;
+  /** Boxes on this map it touches: once made, they link to it (missing when it touches none). */
+  near?: string[];
 };
 export type AnswerOptions = {
   root: string;
@@ -58,15 +88,14 @@ export type AnswerOptions = {
   agent: Agent;
   session: string | null;
   model?: string;
-  /** The last few questions on this map, so a map-only answer can follow on from them. */
   /** The conversation so far on this map, oldest first. */
   earlier?: readonly EarlierTurn[];
-  /** Try answering from the map alone first (default true). */
-  quick?: boolean;
-  /** Other maps saved in this repo, so the first try can point at one that already covers the question. */
+  /** Other maps saved in this repo, so a suggestion can point at one that already covers the question. */
   otherMaps?: readonly { id: string; question: string }[];
   /** Answer in words from the code, drawing nothing: for a question about a different part of the app. */
   wordsOnly?: boolean;
+  /** How much a box must have inside it to open (`openable` in core); its defaults otherwise. */
+  openable?: OpenableOptions;
   onProgress?: (p: Progress | { kind: 'status'; text: string }) => void;
   signal?: AbortSignal;
 };
@@ -114,6 +143,10 @@ function selectionLines(map: CodeMap, s: Selection): SelectionLine[] {
   const nodes = new Map(map.nodes.map((n) => [n.id, n]));
   const label = (id: string) => nodes.get(id)?.name ?? id;
   return [
+    ...(s.areas ?? []).flatMap((id) => {
+      const a = map.areas.find((x) => x.id === id);
+      return a ? [{ id, label: `area "${a.label}" (all of its boxes: ${map.nodes.filter((n) => n.area === id).map((n) => `"${n.name}"`).join(', ')})` }] : [];
+    }),
     ...(s.nodes ?? []).filter((id) => nodes.has(id)).map((id) => ({ id, label: `box "${label(id)}"` })),
     ...(s.edges ?? []).flatMap((id) => {
       const e = map.edges.find((x) => x.id === id);
@@ -140,96 +173,33 @@ function statusOf(report: CheckReport, id: string): RefStatus['status'] {
 export async function answer(o: AnswerOptions): Promise<{ answer: Answer; map: CodeMap; report: CheckReport; sessionId: string | null }> {
   const before = check(o.map, o.root);
   const selection = selectionLines(o.map, o.selection);
-  const status = (text: string) => o.onProgress?.({ kind: 'status', text });
-  const live0 = mapIds(o.map);
-  const selected = (o.selection.nodes?.length ?? 0) + (o.selection.edges?.length ?? 0) + (o.selection.absences?.length ?? 0) > 0;
-  let cost = 0;
-  let missing = '';
+  // What their own words say wins over Claude's: a kind of map they named, or asking for a map of its own.
+  const started = Date.now();
+  const named = namedKind(o.question);
+  const wantsMap = !o.wordsOnly && asksForNewMap(o.question);
 
-  if (o.quick !== false && !o.wordsOnly) {
-    status('Answering from the map');
-    try {
-      const res = await o.agent({
-        prompt: quickAnswerPrompt(o.map, before, selection, o.question, citedExcerpts(o.root, o.map, o.selection), o.earlier ?? [], o.otherMaps ?? []),
-        label: `Answering "${o.question}" from the map`,
-        schema: QUICK_ANSWER_SCHEMA,
-        cwd: o.root,
-        tools: [],
-        resume: null,
-        model: o.model,
-        maxTurns: 3,
-        onProgress: o.onProgress,
-        signal: o.signal,
-      });
-      cost += res.cost ?? 0;
-      const quick = RawQuickAnswer.safeParse(res.output);
-      // Something selected on this map means the question is about this map, whatever the first try thought.
-      if (quick.success && quick.data.route === 'elsewhere' && !selected) {
-        const existing = (o.otherMaps ?? []).find((m) => m.id === quick.data.existingMap) ?? null;
-        const result: Answer = {
-          id: `ans-${crypto.randomBytes(4).toString('hex')}`,
-          question: o.question,
-          selection: o.selection,
-          concept: '',
-          refs: [],
-          moves: { focus: null, highlight: [] },
-          added: [],
-          problems: [],
-          fix: null,
-          source: 'map',
-          offer: { question: quick.data.newQuestion.trim() || o.question, existing, status: 'pending', mapId: null },
-          cost,
-        };
-        return { answer: result, map: o.map, report: before, sessionId: o.session };
-      }
-      if (quick.success && quick.data.route === 'answer' && quick.data.concept.trim()) {
-        const q = quick.data;
-        const noted = notesOf(o.root, q.notes);
-        const result: Answer = {
-          id: `ans-${crypto.randomBytes(4).toString('hex')}`,
-          question: o.question,
-          selection: o.selection,
-          concept: q.concept,
-          refs: [...new Set(q.refs)].map((id) => ({ id, status: statusOf(before, id) })),
-          moves: {
-            focus: q.moves?.focus && live0.has(q.moves.focus) ? q.moves.focus : null,
-            highlight: (q.moves?.highlight ?? []).filter((id) => live0.has(id)),
-          },
-          added: [],
-          notes: noted.notes,
-          problems: noted.problems,
-          fix: null,
-          source: 'map',
-          offer: null,
-          cost,
-        };
-        // The map didn't change, and the explainer session (what Claude has read in the code) carries on as it was.
-        return { answer: result, map: o.map, report: before, sessionId: o.session };
-      }
-      if (quick.success) missing = quick.data.missing;
-    } catch (err) {
-      // Stopped, or no one is there to answer (bridge.ts): asking again from the code would only wait as long again.
-      if (o.signal?.aborted || (err as { unheard?: boolean }).unheard) throw err;
-      // A failed quick try isn't the end: Claude with the code still gets the question.
-      cost += (err as { cost?: number }).cost ?? 0;
-    }
-    status('Looking in the code');
-  }
-
+  // One request: the map, the code around its citations and the conversation, with read-only tools. Claude answers
+  // straight away when that is enough and reads only what is missing. A fresh session each time: the prompt carries
+  // the conversation, and resuming would add the whole map and its code to the session again on every turn.
+  o.onProgress?.({ kind: 'status', text: 'Answering' });
+  let read = 0;
   const res = await o.agent({
-    prompt: explainerPrompt(o.map, before, selection, o.question, missing, o.wordsOnly, o.earlier ?? []),
-    label: `Answering "${o.question}" from the code`,
+    prompt: answerPrompt(o.map, before, selection, o.question, citedExcerpts(o.root, o.map, o.selection), o.earlier ?? [], o.otherMaps ?? [], o.wordsOnly),
+    label: `Answering "${o.question}"`,
     schema: ANSWER_SCHEMA,
     cwd: o.root,
-    resume: o.session,
+    resume: null,
     model: o.model,
-    onProgress: o.onProgress,
+    onProgress: (p) => {
+      if (p.kind !== 'status') read++;
+      o.onProgress?.(p);
+    },
     signal: o.signal,
   });
   const parsed = RawAnswer.safeParse(res.output);
   if (!parsed.success) throw new Error(`Claude's answer couldn't be read: ${parsed.error.issues.slice(0, 3).map((i) => i.message).join('; ')}`);
-  // An answer in words draws nothing and proposes nothing, whatever came back.
-  const raw = o.wordsOnly ? { ...parsed.data, add: undefined, fix: undefined, screens: undefined, propose: undefined } : parsed.data;
+  // An answer in words draws nothing, proposes nothing and suggests nothing, whatever came back.
+  const raw = o.wordsOnly ? { ...parsed.data, add: undefined, fix: undefined, screens: undefined, propose: undefined, ways: undefined, suggest: undefined } : parsed.data;
 
   const problems: string[] = [];
   let map = o.map;
@@ -313,6 +283,23 @@ export async function answer(o: AnswerOptions): Promise<{ answer: Answer; map: C
   }
   if (screened.length) report = check(map, o.root);
 
+  // A way through what was already drawn: it marks boxes and arrows that are on the map (not ones it added, which carry
+  // their own) and on no other way. The map itself isn't changed; the page draws them while this answer is shown.
+  const ways: { id: string; branch: string }[] = [];
+  for (const w of raw.ways ?? []) {
+    const item = map.nodes.find((n) => n.id === w.id) ?? map.edges.find((e) => e.id === w.id);
+    const branch = w.branch.trim();
+    if (!item || added.includes(w.id)) {
+      if (!item) problems.push(`Not drawn on the way "${branch}": there is no box or arrow "${w.id}"`);
+      continue;
+    }
+    if (item.branch && item.branch !== branch) {
+      problems.push(`Not drawn on the way "${branch}": "${'name' in item ? item.name : item.label}" is already on "${item.branch}"`);
+      continue;
+    }
+    if (!item.branch && !ways.some((x) => x.id === w.id)) ways.push({ id: w.id, branch });
+  }
+
   let fix: FixProposal | null = null;
   if (raw.fix) {
     const proposed = proposeFix(o.root, map, raw.fix);
@@ -322,6 +309,34 @@ export async function answer(o: AnswerOptions): Promise<{ answer: Answer; map: C
 
   const noted = notesOf(o.root, raw.notes);
   problems.push(...noted.problems);
+
+  // A map of its own, under the answer: Go inside when it names a box or area that can open, else the offer of a new
+  // map (or of a saved one that covers it). Asking for a map always gets one; otherwise there's none when the reply
+  // already drew on this map, or when the box or area named has too little inside it to be a map of its own.
+  const one = (ids: readonly string[] | undefined) => (ids?.length === 1 ? ids[0] : undefined);
+  const suggest = raw.suggest ?? (wantsMap ? { question: o.question, box: one(o.selection.nodes), area: one(o.selection.areas) } : undefined);
+  let inside: string | undefined;
+  let insideArea: string | undefined;
+  let offer: Offer | null = null;
+  if (suggest && (wantsMap || !added.length)) {
+    const box = suggest.box ? map.nodes.find((n) => n.id === suggest.box) : undefined;
+    const area = !box && suggest.area ? map.areas.find((a) => a.id === suggest.area) : undefined;
+    if (box && openable(map, o.root, o.openable)[box.id]) inside = box.id;
+    else if (area && openableAreas(map, o.root, o.openable)[area.id]) insideArea = area.id;
+    else if (wantsMap || (!box && !area)) {
+      const existing = (o.otherMaps ?? []).find((m) => m.id === suggest.existingMap) ?? null;
+      const title = 'title' in suggest ? suggest.title?.trim() : undefined;
+      // Where it touches this map: the boxes Claude names, else what they selected, else the one box the answer is
+      // about (its focus, or the first box it lights or relies on). One box is enough to link from.
+      const isBox = (id: string | null | undefined): id is string => !!id && map.nodes.some((n) => n.id === id);
+      const named = ('near' in suggest ? suggest.near ?? [] : []).filter(isBox);
+      const picked = (o.selection.nodes ?? []).filter(isBox);
+      const about = [raw.moves?.focus, ...(raw.moves?.highlight ?? []), ...raw.refs].find(isBox);
+      const near = [...new Set(named.length ? named : picked.length ? picked : about ? [about] : [])];
+      offer = { question: suggest.question.trim() || o.question, ...(title ? { title } : {}), ...(near.length ? { near } : {}), existing, status: 'pending', mapId: null, ...(wantsMap ? { asked: true } : {}) };
+    }
+  }
+  const kind = inside || insideArea || offer ? named ?? suggest?.kind : undefined;
 
   const live = mapIds(map);
   const result: Answer = {
@@ -337,12 +352,18 @@ export async function answer(o: AnswerOptions): Promise<{ answer: Answer; map: C
     added,
     proposed: marked,
     screens: screened.filter((id) => live.has(id)),
+    ...(ways.length ? { ways } : {}),
     notes: noted.notes,
     problems,
     fix,
-    source: 'code',
-    offer: null,
-    cost: cost + (res.cost ?? 0),
+    // Claude Code doesn't report the files Claude read, so its own word counts too; it only labels the reply.
+    source: read > 0 || raw.readCode ? 'code' : 'map',
+    ...(inside ? { inside } : {}),
+    ...(insideArea ? { insideArea } : {}),
+    ...(kind ? { kind } : {}),
+    offer,
+    cost: res.cost ?? 0,
+    ms: Date.now() - started,
   };
-  return { answer: result, map, report, sessionId: res.sessionId };
+  return { answer: result, map, report, sessionId: o.session };
 }

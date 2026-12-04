@@ -1,11 +1,12 @@
 // Everything the map screen shows, as a pure reducer over server payloads, live events and clicks.
 import type { MapPayload } from './api';
 import { updatedAgent, DEFAULT_AGENT } from './asking';
-import type { Answer, CheckReport, CodeMap, FixProposal, MapMeta, PageAgent, Selection, ServerEvent } from './types';
+import type { Answer, CheckReport, CodeMap, FixProposal, Insides, MapMeta, PageAgent, Selection, ServerEvent } from './types';
 
-export type Sel = { nodes: string[]; edges: string[]; absences: string[] };
-export const emptySel = (): Sel => ({ nodes: [], edges: [], absences: [] });
-export const selSize = (s: Sel) => s.nodes.length + s.edges.length + s.absences.length;
+/** What is selected on the map: boxes, arrows, missing connections, and whole areas. */
+export type Sel = { nodes: string[]; edges: string[]; absences: string[]; areas: string[] };
+export const emptySel = (): Sel => ({ nodes: [], edges: [], absences: [], areas: [] });
+export const selSize = (s: Sel) => s.nodes.length + s.edges.length + s.absences.length + s.areas.length;
 
 /** Where the map is looking: one item in focus, and what's lit up (everything else dims). */
 export type View = { focus: string | null; highlight: string[] };
@@ -26,7 +27,7 @@ export type State = {
   meta: MapMeta | null;
   map: CodeMap | null;
   report: CheckReport | null;
-  job: { kind: 'make' | 'ask'; question: string; progress: string[] } | null;
+  job: { kind: 'make' | 'ask'; question: string; progress: string[]; startedAt?: number } | null;
   error: string | null;
   answers: Answer[];
   /** The answer shown in the panel. */
@@ -46,6 +47,8 @@ export type State = {
   connected: boolean;
   /** Who does the model work, and where questions are asked. */
   agent: PageAgent;
+  /** Which boxes open into a map of their inside, and which insides are drawn or being drawn. */
+  insides: Insides | null;
 };
 
 export type Action =
@@ -90,35 +93,45 @@ export const initialState = (mapId: string): State => ({
   hidden: [],
   connected: false,
   agent: DEFAULT_AGENT,
+  insides: null,
 });
 
 export const currentView = (s: State): View | null => s.views[s.viewIndex] ?? null;
 
 /** What each answer added that is still on the map: the layers someone can show or hide. */
-export function layersOf(s: State): { answerId: string; question: string; ids: string[]; visible: boolean }[] {
+export function layersOf(s: State): { answerId: string; question: string; ids: string[]; ways: { id: string; branch: string }[]; visible: boolean }[] {
   if (!s.map) return [];
   const live = new Set([...s.map.areas, ...s.map.nodes, ...s.map.edges, ...s.map.absences].map((x) => x.id));
   return s.answers.flatMap((a) => {
     const ids = a.added.filter((id) => live.has(id));
-    return ids.length ? [{ answerId: a.id, question: a.question, ids, visible: !s.hidden.includes(a.id) }] : [];
+    // The ways it drew through what was already on the map (explainer.ts): drawn only while the layer is shown.
+    const ways = (a.ways ?? []).filter((w) => live.has(w.id));
+    return ids.length || ways.length ? [{ answerId: a.id, question: a.question, ids, ways, visible: !s.hidden.includes(a.id) }] : [];
   });
 }
 
 /** Everything answers added (shown or not): the layout keeps the original map's boxes in place around these. */
 export const addedIds = (s: State): string[] => layersOf(s).flatMap((l) => l.ids);
 
-/** The map as drawn: without hidden layers, or arrows and gaps that lost an end. */
+/**
+ * The map as drawn: without hidden layers, or arrows and gaps that lost an end, and with the ways through that shown
+ * answers drew over boxes and arrows already there (a box keeps a way it already had).
+ */
 export function visibleMap(s: State): CodeMap | null {
   if (!s.map) return null;
-  const hide = new Set(layersOf(s).filter((l) => !l.visible).flatMap((l) => l.ids));
-  if (!hide.size) return s.map;
-  const nodes = s.map.nodes.filter((n) => !hide.has(n.id));
+  const layers = layersOf(s);
+  const hide = new Set(layers.filter((l) => !l.visible).flatMap((l) => l.ids));
+  const way = new Map<string, string>();
+  for (const l of layers) if (l.visible) for (const w of l.ways) if (!way.has(w.id)) way.set(w.id, w.branch);
+  if (!hide.size && !way.size) return s.map;
+  const onWay = <T extends { id: string; branch?: string }>(x: T): T => (!x.branch && way.has(x.id) ? { ...x, branch: way.get(x.id)! } : x);
+  const nodes = s.map.nodes.filter((n) => !hide.has(n.id)).map(onWay);
   const kept = new Set(nodes.map((n) => n.id));
   return {
     ...s.map,
     areas: s.map.areas.filter((a) => !hide.has(a.id)),
     nodes,
-    edges: s.map.edges.filter((e) => !hide.has(e.id) && kept.has(e.from) && kept.has(e.to)),
+    edges: s.map.edges.filter((e) => !hide.has(e.id) && kept.has(e.from) && kept.has(e.to)).map(onWay),
     absences: s.map.absences.filter((a) => !hide.has(a.id) && (!a.between || (kept.has(a.between.from) && kept.has(a.between.to)))),
   };
 }
@@ -127,7 +140,7 @@ export function visibleMap(s: State): CodeMap | null {
 function keepDrawn(selection: Sel, map: CodeMap | null): Sel {
   if (!map) return selection;
   const on = (ids: string[], list: readonly { id: string }[]) => ids.filter((id) => list.some((x) => x.id === id));
-  return { nodes: on(selection.nodes, map.nodes), edges: on(selection.edges, map.edges), absences: on(selection.absences, map.absences) };
+  return { nodes: on(selection.nodes, map.nodes), edges: on(selection.edges, map.edges), absences: on(selection.absences, map.absences), areas: on(selection.areas, map.areas) };
 }
 
 /** What a tour stop lights up: its boxes, arrows and gaps, and every box in the areas it names. */
@@ -187,6 +200,7 @@ export function reducer(s: State, a: Action): State {
         shown: null,
         fixes: fixesFrom(p.answers, s.fixes, p.fixes ?? {}),
         agent: updatedAgent(s.agent, p.agent),
+        insides: p.insides ?? null,
       };
     }
     case 'missing':
@@ -198,16 +212,17 @@ export function reducer(s: State, a: Action): State {
       if (e.type === 'agent') return { ...s, agent: e.agent };
       if (e.mapId !== s.mapId) return s;
       if (e.type === 'job') {
-        if (e.status === 'started') return { ...s, job: { kind: e.job, question: e.question, progress: [] }, error: null, phase: e.job === 'make' ? 'making' : s.phase };
+        if (e.status === 'started') return { ...s, job: { kind: e.job, question: e.question, progress: [], startedAt: e.at ?? Date.now() }, error: null, phase: e.job === 'make' ? 'making' : s.phase };
         if (e.status === 'failed') return { ...s, job: null, error: e.error ?? 'Something went wrong.', phase: e.job === 'make' && !s.map ? 'failed' : s.phase };
         return { ...s, job: null };
       }
       if (e.type === 'progress') return s.job ? { ...s, job: { ...s.job, progress: [...s.job.progress, e.text].slice(-200) } } : s;
       if (e.type === 'map') {
         const keep = (ids: string[]) => ids.filter((id) => e.map.nodes.some((n) => n.id === id) || e.map.edges.some((x) => x.id === id) || e.map.absences.some((x) => x.id === id));
-        const selection = { nodes: keep(s.selection.nodes), edges: keep(s.selection.edges), absences: keep(s.selection.absences) };
-        return { ...s, phase: 'ready', meta: e.meta, map: e.map, report: e.report, selection };
+        const selection = { nodes: keep(s.selection.nodes), edges: keep(s.selection.edges), absences: keep(s.selection.absences), areas: s.selection.areas.filter((id) => e.map.areas.some((a) => a.id === id)) };
+        return { ...s, phase: 'ready', meta: e.meta, map: e.map, report: e.report, selection, insides: e.insides ?? s.insides };
       }
+      if (e.type === 'insides') return { ...s, insides: e.insides };
       if (e.type === 'answer') {
         const answers = [...s.answers, e.answer];
         const next: State = { ...s, answers, shown: e.answer.id, tour: null, peek: false, fresh: e.answer.added, fixes: fixesFrom([e.answer], s.fixes, undefined) };
@@ -288,4 +303,4 @@ export function reducer(s: State, a: Action): State {
 }
 
 /** The selection as the server wants it. */
-export const toSelection = (s: Sel): Selection => ({ nodes: s.nodes, edges: s.edges, absences: s.absences });
+export const toSelection = (s: Sel): Selection => ({ nodes: s.nodes, edges: s.edges, absences: s.absences, ...(s.areas.length ? { areas: s.areas } : {}) });

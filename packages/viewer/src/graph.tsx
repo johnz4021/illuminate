@@ -60,6 +60,9 @@ type StepData = {
   /** Set on a journey map: the box is drawn as part of a user flow, with no code on it. */
   journey?: { w: number; h: number; shape: 'screen' | 'action' | 'choice'; outside: boolean; stage: string | null; show: ScreenShow | null; branch: Branch | null };
   onClick: (additive: boolean) => void;
+  /** The map of this box's inside is drawn (go in with a double-click), or being drawn. */
+  inside?: 'made' | 'making';
+  onOpen?: () => void;
   /** Pointing at the box lights what it's connected to (see `pointAt`). */
   onHover?: (on: boolean) => void;
 };
@@ -85,6 +88,7 @@ const GHOST: Record<Ghost, { label: string; title: string }> = {
   unbuilt: { label: 'Not built yet', title: 'Proposed: only there with the change' },
   other: { label: 'Other option', title: 'Part of another option of the change, not this one' },
   dropped: { label: 'Would go', title: 'Proposed to be removed: not there with the change' },
+  off: { label: 'Switched off', title: 'On a way through you switched off in the key. Click it there to show it again.' },
 };
 /** "+3 −1" from a changed box's lines, so the size of the change shows without opening it. */
 function changeSize(diff: readonly string[] | undefined): string | null {
@@ -129,15 +133,25 @@ const BRANCH_COLOURS = 5;
 type Branch = { name: string; colour: number };
 const branchClass = (b: Branch | null | undefined) => b && `branch branch-${b.colour}`;
 
-/** The key to a map's ways through: what they share (a journey's main path), and each way in its colour. */
-function BranchKey({ branches, journey }: { branches: readonly Branch[]; journey: boolean }) {
+/**
+ * The key to a map's ways through: what they share (a journey's main path), and each way in its colour. Each way is a
+ * switch: one switched off stays on the map as a shadow, so nothing moves.
+ */
+function BranchKey({ branches, journey, off, onToggle }: { branches: readonly Branch[]; journey: boolean; off: readonly string[]; onToggle: (name: string) => void }) {
   return (
     <div className="change-key branch-key">
       <span className="change-key-title">Ways through</span>
       {journey
         ? <span className="key-item" title="What most people do, start to finish"><i className="key-swatch" />Main path</span>
         : <span className="key-item" title="On every way through"><i className="key-swatch" />Shared</span>}
-      {branches.map((b) => <span key={b.name} className="key-item"><i className={cls('key-swatch', branchClass(b))} />{b.name}</span>)}
+      {branches.map((b) => {
+        const shown = !off.includes(b.name);
+        return (
+          <button key={b.name} className={cls('key-item', 'key-way', !shown && 'key-off')} aria-pressed={shown} title={shown ? `Hide "${b.name}" (it stays as a shadow)` : `Show "${b.name}" again`} onClick={() => onToggle(b.name)}>
+            <i className={cls('key-swatch', branchClass(b))} />{b.name}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -160,7 +174,17 @@ function PlanKey({ views, plan, onPlan, shown, hint }: { views: readonly Plan[];
     </div>
   );
 }
-type AreaData = { label: string; note: string | null; dim: boolean };
+type AreaData = {
+  label: string;
+  note: string | null;
+  dim: boolean;
+  selected?: boolean;
+  /** Whether a map of what's in the area is drawn, or being drawn. */
+  inside?: 'made' | 'making';
+  /** Selecting the area (its title): it opens into a map of its own when the code finds enough in it. */
+  onClick?: (additive: boolean) => void;
+  onOpen?: () => void;
+};
 type LinkData = {
   label: string;
   /** An arrow back to an earlier step (`loopsBack`): an arc over the top of the boxes, or around their side when one is
@@ -222,18 +246,25 @@ function StepNode({ data }: NodeProps<StepNodeT>) {
         e.stopPropagation();
         data.onClick(e.shiftKey || e.metaKey);
       }}
+      onDoubleClick={(e) => {
+        if (!data.onOpen) return;
+        e.stopPropagation();
+        data.onOpen();
+      }}
       onMouseEnter={() => data.onHover?.(true)}
       onMouseLeave={() => data.onHover?.(false)}
     >
       <Handles />
       {/* Plain steps need no label; the other kinds say what they are. */}
-      {(KIND[data.kind] || data.fresh || data.screen || data.proposal || data.change || data.ghost) && (
+      {(KIND[data.kind] || data.fresh || data.screen || data.proposal || data.change || data.ghost || data.inside) && (
         <div className="step-head">
           {data.ghost && <span className="badge-ghost" title={GHOST[data.ghost].title}>{GHOST[data.ghost].label}</span>}
           {data.proposal && <span className="badge-proposal">{data.proposal.quiet && data.proposal.state === 'pending' ? QUIET[data.proposal.kind] : PROPOSAL[data.proposal.kind][data.proposal.state]}</span>}
           {data.change && <span className="badge-change" title={CHANGE[data.change].title}>{data.quiet === 'before' ? 'Changes later' : CHANGE[data.change].label}{data.changeSize && !data.quiet && <span className="change-size"> {data.changeSize}</span>}</span>}
           {KIND[data.kind] && !data.proposal && !data.change && !data.ghost && <><i className="step-mark" aria-hidden="true">{KIND[data.kind]![1]}</i>{KIND[data.kind]![0]}</>}
           {data.screen && <span className="badge-screen" title="Select this step to see the screen">▣ Screen</span>}
+          {data.inside === 'made' && <span className="badge-inside" title="Select this step to see what's inside, or double-click to go in">⤵ Map inside</span>}
+          {data.inside === 'making' && <span className="badge-inside making" title="The map of what's inside this step is being drawn">Drawing inside…</span>}
           {data.fresh && <span className="badge-new">New</span>}
         </div>
       )}
@@ -297,12 +328,30 @@ function JourneyNode({ data }: { data: StepData }) {
 }
 
 function AreaNode({ data }: NodeProps<AreaNodeT>) {
+  const title = (
+    <>
+      {data.label}
+      {data.note && <span className="area-note"> {data.note}</span>}
+      {data.inside === 'made' && <span className="badge-inside" title="Select the area to see what's in it, or double-click to go in">⤵ Map inside</span>}
+      {data.inside === 'making' && <span className="badge-inside making" title="The map of what's in this area is being drawn">Drawing inside…</span>}
+    </>
+  );
   return (
-    <div className={cls('area', data.dim && 'dim')}>
-      <div className="area-label">
-        {data.label}
-        {data.note && <span className="area-note"> {data.note}</span>}
-      </div>
+    <div className={cls('area', data.dim && 'dim', data.selected && 'selected')}>
+      {data.onClick ? (
+        // Only the title takes clicks: the rest of the area is the map's empty space, for panning.
+        <button
+          type="button"
+          className="area-label area-pick nopan"
+          title="Select this area"
+          onClick={(e) => { e.stopPropagation(); data.onClick!(e.shiftKey || e.metaKey); }}
+          onDoubleClick={(e) => { if (!data.onOpen) return; e.stopPropagation(); data.onOpen(); }}
+        >
+          {title}
+        </button>
+      ) : (
+        <div className="area-label">{title}</div>
+      )}
     </div>
   );
 }
@@ -368,6 +417,16 @@ export type GraphProps = {
   onVersion?: (version: Version) => void;
   /** Whether the switch may point itself out now (a first-time hint, hint.tsx): not while the walkthrough's hint is up or it runs. */
   hintable?: boolean;
+  /** Boxes whose inside is drawn, or being drawn (submap.ts); going into a drawn one. */
+  insides?: ReadonlyMap<string, 'made' | 'making'>;
+  /** The same for areas, by area id. */
+  areaInsides?: ReadonlyMap<string, 'made' | 'making'>;
+  /** Go inside a box, or an area (`area`). */
+  onOpen?: (id: string, area?: boolean) => void;
+  /** Once, when the map is first laid out and fitted on screen. */
+  onShown?: () => void;
+  /** Room kept free at the sides of the whole-map view (a sub-map's arrows in and out sit there). */
+  room?: { left: number; right: number };
 };
 
 /** Node ids a view is about: boxes directly, plus the ends of any arrows or gaps it names. */
@@ -404,6 +463,9 @@ export function MapGraph(p: GraphProps) {
   // On a map of a change: both versions at once, or only the code as it was, or only the code as it is now. Boxes keep
   // their places in all three, so flipping between Before and After shows what moved in and out.
   const [when, setWhen] = useState<When>('both');
+  // Ways through switched off in the key: drawn as shadows (views.ts), and the export draws the same.
+  const [off, setOff] = useState<string[]>([]);
+  const toggleWay = (name: string) => setOff((o) => (o.includes(name) ? o.filter((x) => x !== name) : [...o, name]));
   const comparing = compares(p.report);
   // On a map with a proposal: the code now, with the change (or one of its options), or both at once (`plan.ts`).
   const [planPick, setPlan] = useState<Plan>('both');
@@ -411,7 +473,7 @@ export function MapGraph(p: GraphProps) {
   // The first map with versions (a change or a proposal) points out its switch, once (hint.tsx), after the walkthrough's hint.
   const [versionHint, versionHintDone] = useHint('versions', (p.hintable ?? true) && (!!p.report?.since?.commit || planIn.length > 0));
   // How each box and arrow looks in the version shown (views.ts, shared with the export).
-  const marks = marksIn(p.map, p.report, { when, plan: planPick });
+  const marks = marksIn(p.map, p.report, { when, plan: planPick, off });
   const view: When = marks.when;
   const plan: Plan = marks.plan;
   const { changeOf, wayOf, proposalOf } = marks;
@@ -420,9 +482,9 @@ export function MapGraph(p: GraphProps) {
   const drawnAs = marks.drawnAs;
   // The page's Export menu offers this version first.
   const onVersion = p.onVersion;
-  useEffect(() => onVersion?.({ when: view, plan }), [view, plan, onVersion]);
+  useEffect(() => onVersion?.({ when: view, plan, off }), [view, plan, off, onVersion]);
   // Labels' places for one layout (and the arrows shown in it); a new layout starts with labels where their arrows put them.
-  const placeKey = JSON.stringify([layout?.key ?? null, view, plan, ghost?.id ?? null]);
+  const placeKey = JSON.stringify([layout?.key ?? null, view, plan, off, ghost?.id ?? null]);
   // What the proposal's key needs to explain in this version: new boxes, and each kind of shadow on the map.
   const planShown = new Set<string>();
   if (plan !== 'both') {
@@ -521,7 +583,14 @@ export function MapGraph(p: GraphProps) {
         initialWidth: box.w,
         initialHeight: box.h,
         measured: { width: box.w, height: box.h },
-        data: { label: a.label, note: null, dim: !reached(a.id) },
+        data: {
+          label: a.label,
+          note: null,
+          dim: !reached(a.id) && !sel.areas.includes(a.id),
+          selected: sel.areas.includes(a.id),
+          ...(l.flat ? {} : { onClick: (additive: boolean) => p.onSelect('areas', a.id, additive) }),
+          ...(p.areaInsides?.get(a.id) === 'made' ? { inside: 'made' as const, onOpen: () => p.onOpen?.(a.id, true) } : p.areaInsides?.get(a.id) === 'making' ? { inside: 'making' as const } : {}),
+        },
         selectable: false,
         draggable: false,
         zIndex: 0,
@@ -563,7 +632,8 @@ export function MapGraph(p: GraphProps) {
         // With `measured`, a rebuilt node keeps its handles.
         measured: { width: box.w, height: box.h },
         data: {
-          name: n.name,
+          // A box that changed so much it had another name then shows that name in the Before view.
+          name: view === 'before' && check?.change?.kind === 'changed' && n.nameBefore ? n.nameBefore : n.name,
           sub,
           kind: n.kind,
           confirmed: !!p.report && p.report.nodes[n.id]?.status !== 'unconfirmed',
@@ -582,13 +652,14 @@ export function MapGraph(p: GraphProps) {
           ...(l.flat && { journey: { w: box.w, h: box.h, shape: n.kind === 'choice' ? 'choice' as const : n.kind === 'action' ? 'action' as const : 'screen' as const, outside: n.kind === 'external', stage: stageAt.get(n.id) ?? null, show: pictured.includes(n.id) ? p.report?.screens?.[n.id]?.show ?? null : null, branch } }),
           onClick: (additive) => p.onSelect('nodes', n.id, additive),
           onHover: (on) => pointAt('node', n.id, on),
+          ...(p.insides?.get(n.id) === 'made' ? { inside: 'made' as const, onOpen: () => p.onOpen?.(n.id) } : p.insides?.get(n.id) === 'making' ? { inside: 'making' as const } : {}),
         },
         draggable: false,
         zIndex: 3,
       }];
     });
     return [...areaNodes, ...stepNodes];
-  }, [layout, p.map, p.report, sel, lit, p.fresh, p.onSelect, pictured, view, plan, branches]);
+  }, [layout, p.map, p.report, sel, lit, p.fresh, p.onSelect, pictured, view, plan, off, branches, p.insides, p.areaInsides, p.onOpen]);
 
   const edges = useMemo((): LinkEdgeT[] => {
     if (!layout) return [];
@@ -705,7 +776,7 @@ export function MapGraph(p: GraphProps) {
     // Labels moved off boxes and each other, once worked out for this layout (see the effect below).
     if (placed.key === placeKey) for (const e of out) if (e.data && placed.at[e.id]) e.data.place = placed.at[e.id];
     return out;
-  }, [layout, p.map, p.report, sel, hl, lit, ghost, p.onSelect, view, plan, branches, placed, placeKey]);
+  }, [layout, p.map, p.report, sel, hl, lit, ghost, p.onSelect, view, plan, off, branches, placed, placeKey]);
 
   // Where labels go: once the map is drawn, each label is checked against the boxes, the area titles and the labels
   // placed before it, and moved along its arrow if it would cover one (labels.ts). Worked out again only when the
@@ -775,7 +846,8 @@ export function MapGraph(p: GraphProps) {
   // React Flow has measured every box, or it would fit an empty canvas.
   // During the walkthrough the width counts too: opening the conversation beside it narrows the map, and the stop is
   // fitted again into what's left.
-  const viewKey = JSON.stringify([layout?.key, p.view?.focus, p.view?.highlight, p.touring, p.touring ? paneWidth : null]);
+  // The room kept at the sides for an inside map's arrows in and out arrives once the outer map has loaded: fit again then.
+  const viewKey = JSON.stringify([layout?.key, p.view?.focus, p.view?.highlight, p.touring, p.touring ? paneWidth : null, p.room?.left ?? 0, p.room?.right ?? 0]);
   const firstFit = useRef(true);
   useEffect(() => {
     if (!layout) return;
@@ -791,6 +863,7 @@ export function MapGraph(p: GraphProps) {
         return;
       }
       const duration = firstFit.current ? 0 : 650;
+      const first = firstFit.current;
       firstFit.current = false;
       // Keep clear of the dock along the bottom. Routed arrows (a journey with branches, or an area map laid out in one
       // pass) can run outside the boxes, and the camera only knows about boxes, so it leaves that much more room on each
@@ -809,8 +882,10 @@ export function MapGraph(p: GraphProps) {
       const padding = ids.length
         ? ({ top: `${60 + keyRoom}px`, left: p.touring ? TOUR_ROOM : '60px', right: '60px', bottom: '150px' } as const)
         // top: the earlier-questions button, and on a journey with branches its key (and the stage names under it).
-        : ({ top: `${64 + over + keyRoom}px`, left: `${32 + besideLeft}px`, right: `${32 + besideRight}px`, bottom: `${130 + under}px` } as const);
-      void rf.fitView(ids.length ? { nodes: ids.map((n) => ({ id: n })), duration, padding, maxZoom: 1.15 } : { duration, padding, maxZoom: 1.1 });
+        : ({ top: `${64 + over + keyRoom}px`, left: `${32 + besideLeft + (p.room?.left ?? 0)}px`, right: `${32 + besideRight + (p.room?.right ?? 0)}px`, bottom: `${130 + under}px` } as const);
+      void rf.fitView(ids.length ? { nodes: ids.map((n) => ({ id: n })), duration, padding, maxZoom: 1.15 } : { duration, padding, maxZoom: 1.1 }).then(() => {
+        if (first) requestAnimationFrame(() => p.onShown?.());
+      });
     };
     handle = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(handle);
@@ -851,7 +926,7 @@ export function MapGraph(p: GraphProps) {
           <div className="map-keys">
             {p.report?.since?.commit && <ChangeKey commit={p.report.since.commit.slice(0, 7)} when={view} onWhen={(w) => { versionHintDone(); setWhen(w); }} hint={versionHint && <Hint place="down" text="See the code before or after the change." onClose={versionHintDone} />} />}
             {planIn.length > 0 && <PlanKey views={planIn} plan={plan} onPlan={(v) => { versionHintDone(); setPlan(v); }} shown={planShown} hint={versionHint && !p.report?.since?.commit && <Hint place="down" text="See the code now, or with the change made." onClose={versionHintDone} />} />}
-            {keyed.length > 0 && <BranchKey branches={keyed} journey={p.map.view === 'journey'} />}
+            {keyed.length > 0 && <BranchKey branches={keyed} journey={p.map.view === 'journey'} off={off} onToggle={toggleWay} />}
           </div>
         </Panel>
       )}

@@ -14,8 +14,7 @@ let ws: WebSocket;
 
 const agent = scriptedAgent([
   () => CARE_MAP,
-  // First question: the map-only try says it needs the code, then Claude answers with it.
-  () => ({ route: 'code', missing: 'Who listens for the announcement.' }),
+  // First question: one request, answered with the code.
   () => ({
     concept: 'Nothing listens for the announcement, so the rules never run from here.',
     refs: ['miss'],
@@ -25,8 +24,7 @@ const agent = scriptedAgent([
       { file: 'src/patients/service.ts', line: 2, text: 'bus.on(', note: 'Made up: no line says this.' },
     ],
   }),
-  // Second: a change request always needs the code.
-  () => ({ route: 'code', missing: 'The change itself.' }),
+  // Second: a change request.
   () => ({ concept: 'Add a listener.', refs: ['miss'], fix: LISTENER_FIX }),
 ]);
 
@@ -80,7 +78,11 @@ describe('the illuminate server', () => {
     expect((await api('POST', `/api/maps/${mapId}/ask`, { question: 'What does this do?', selection: { nodes: ['s4'] } })).status).toBe(202);
     const a = await waitFor(() => events.find((e) => e.type === 'answer'));
     expect(a).toMatchObject({ mapId, answer: { refs: [{ id: 'miss', status: 'confirmed' }], moves: { focus: 's4' } } });
-    expect(agent.calls[2]!.resume).toBeNull(); // the first question that needs the code starts the explainer session…
+    expect((a as Extract<ServerEvent, { type: 'answer' }>).answer.ms).toEqual(expect.any(Number)); // the page says how long it took
+    const started = events.find((e) => e.type === 'job' && e.job === 'ask' && e.status === 'started');
+    expect(started).toMatchObject({ at: expect.any(Number) }); // the page's timer counts from here
+    expect(agent.calls).toHaveLength(2); // one request for the question
+    expect(agent.calls[1]!.resume).toBeNull(); // each question starts fresh: the request carries the conversation
   });
 
   it('shows the code behind a box, and behind the notes on an answer, checked as it is served', async () => {
@@ -104,7 +106,7 @@ describe('the illuminate server', () => {
   it('proposes a fix, applies it only on approval, re-checks the map, and undoes it', async () => {
     await api('POST', `/api/maps/${mapId}/ask`, { question: 'Make the email go out right away', selection: { absences: ['miss'] } });
     const a = await waitFor(() => events.filter((e) => e.type === 'answer')[1] as Extract<ServerEvent, { type: 'answer' }> | undefined);
-    expect(agent.calls[4]!.resume).toBe('session-3'); // …and later ones continue it
+    expect(agent.calls[2]!.resume).toBeNull();
     const fixId = a.answer.fix!.id;
     expect(existsSync(join(root, 'src/automations/listeners.ts'))).toBe(false);
 

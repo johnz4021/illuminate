@@ -10,13 +10,16 @@ import * as http from 'node:http';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { QUESTION_MAX, capturePaths, check, codeForNotes, codeOf, readCapture, repoImage, type CheckReport, type CodeMap } from '@illuminate/core';
+import { QUESTION_MAX, capturePaths, check, codeForNotes, codeOf, openable, openableAreas, readCapture, repoImage, type CheckReport, type CodeMap, type Inside, type OpenableOptions } from '@illuminate/core';
 import { sdkAgent, type Agent, type Progress } from './agent';
 import { answer, type Answer, type Selection } from './explainer';
 import { applyFix, connectAfterFix, undoFix, type AppliedFix, type FixProposal } from './fixes';
 import { headCommit } from './git';
+import { stillCurrent } from './fresh';
 import { askAboutStep } from './step';
 import { makeMap, type Status } from './maker';
+import { MAP_KINDS, type MapKind } from './kinds';
+import { areaInsideQuestion, areaInsideSection, insideQuestion, insideSection } from './prompts';
 import { createStore, type MapMeta, type SavedFix, type StoredMap } from './store';
 
 export type JobKind = 'make' | 'ask';
@@ -34,12 +37,26 @@ export type PageAgent = {
 };
 /** What a map page last reported: what is selected on it, and the walkthrough stop on screen. */
 export type PageSelection = { selection: Selection; step: string | null; at: number };
-export type JobState = { kind: JobKind; question: string; progress: string[] };
+/** `inside`: a map being made of the inside of a box or an area on another map (Go inside). */
+export type JobState = { kind: JobKind; question: string; progress: string[]; /** When it started (epoch ms), for the page's timer. */ startedAt: number; inside?: { mapId: string; box?: string; area?: string } };
+/** Of the boxes (or areas) of a map: which open (`openable` in core), whose inside is drawn (its map), and which are being drawn now. */
+export type InsideSet = { open: Record<string, Inside>; made: Record<string, string>; making: Record<string, string> };
+/** The boxes of a map that open into a map of their inside, and its areas (`areas`, missing from servers before areas opened). */
+export type Insides = InsideSet & {
+  areas?: InsideSet;
+  /**
+   * Maps made from this one, not as its insides: doorways at the map's right edge. `near` names the boxes on this map
+   * each starts from or carries on from (from the suggestion it was made from), lit when its doorway is pointed at.
+   */
+  grown?: { id: string; question: string; title?: string; near?: string[] }[];
+};
 export type ServerEvent =
   | { type: 'agent'; agent: PageAgent }
-  | { type: 'job'; mapId: string; job: JobKind; status: 'started' | 'done' | 'failed'; question: string; error?: string; fromChat?: boolean }
+  | { type: 'job'; mapId: string; job: JobKind; status: 'started' | 'done' | 'failed'; question: string; error?: string; fromChat?: boolean; /** When it started (epoch ms), on `started`. */ at?: number }
   | { type: 'progress'; mapId: string; job: JobKind; kind: string; text: string }
-  | { type: 'map'; mapId: string; meta: MapMeta; map: CodeMap; report: CheckReport }
+  | { type: 'map'; mapId: string; meta: MapMeta; map: CodeMap; report: CheckReport; insides?: Insides }
+  /** Which of a map's boxes have an inside drawn, or being drawn, changed. */
+  | { type: 'insides'; mapId: string; insides: Insides }
   | { type: 'answer'; mapId: string; answer: Answer }
   /** An answer already sent changed: its offer of a new map was taken up or turned down. */
   | { type: 'answerUpdate'; mapId: string; answer: Answer }
@@ -54,6 +71,8 @@ export type ServerOptions = {
   model?: string;
   token?: string;
   viewerDir?: string;
+  /** How much a box must have inside it to open (`openable` in core); its defaults otherwise. Tests use a small app. */
+  openable?: OpenableOptions;
   /**
    * Stop on its own when nobody is looking: no illuminate tab open and no job running, for `afterLastTabMs` (default 30 s,
    * long enough for a reload) once a tab has connected, or `beforeFirstTabMs` (default 10 min) if none ever has.
@@ -168,24 +187,62 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     jobs.get(mapId)?.progress.push(p.text);
     broadcast({ type: 'progress', mapId, job, kind: p.kind, text: p.text });
   };
+  /**
+   * Which boxes and areas of a saved map open, and which insides are drawn or being drawn (a box or area no longer on
+   * the map has none).
+   */
+  const insidesOf = (stored: StoredMap): Insides => {
+    const id = stored.meta.id;
+    const boxes = new Set(stored.map.nodes.map((n) => n.id));
+    const areas = new Set(stored.map.areas.map((a) => a.id));
+    const made: Record<string, string> = {};
+    const areaMade: Record<string, string> = {};
+    const grown: NonNullable<Insides['grown']> = [];
+    for (const meta of store.list()) {
+      if (meta.parent?.mapId !== id) continue;
+      const near = (meta.parent.near ?? []).map((n) => n.id).filter((n) => boxes.has(n));
+      if (!meta.parent.box && !meta.parent.area) grown.push({ id: meta.id, question: meta.question, ...(meta.parent.title ? { title: meta.parent.title } : {}), ...(near.length ? { near } : {}) });
+      const box = meta.parent.box?.id;
+      const area = meta.parent.area?.id;
+      if (box && boxes.has(box) && !made[box]) made[box] = meta.id;
+      if (area && areas.has(area) && !areaMade[area]) areaMade[area] = meta.id;
+    }
+    const making: Record<string, string> = {};
+    const areaMaking: Record<string, string> = {};
+    for (const [jobId, j] of jobs) {
+      if (j.inside?.mapId !== id) continue;
+      if (j.inside.box && boxes.has(j.inside.box)) making[j.inside.box] = jobId;
+      if (j.inside.area && areas.has(j.inside.area)) areaMaking[j.inside.area] = jobId;
+    }
+    return { open: openable(stored.map, root, o.openable), made, making, areas: { open: openableAreas(stored.map, root, o.openable), made: areaMade, making: areaMaking }, grown };
+  };
+  const tellInsides = (mapId: string) => {
+    const stored = store.get(mapId);
+    if (stored) broadcast({ type: 'insides', mapId, insides: insidesOf(stored) });
+  };
   const publishMap = (stored: StoredMap) => {
     const report = check(stored.map, root);
-    broadcast({ type: 'map', mapId: stored.meta.id, meta: stored.meta, map: stored.map, report });
+    broadcast({ type: 'map', mapId: stored.meta.id, meta: stored.meta, map: stored.map, report, insides: insidesOf(stored) });
     return report;
   };
   const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-  function startMap(question: string, parent: MapMeta['parent'] = null): string {
+  function startMap(question: string, parent: MapMeta['parent'] = null, inside?: readonly string[], kind: MapKind | null = null): string {
     const q = question.trim();
     if (!q) throw new HttpError(400, 'Ask a question to map.');
     // A map holds a question of up to QUESTION_MAX characters; a longer one would only fail once the map is drawn.
     if (q.length > QUESTION_MAX) throw new HttpError(400, `That question is ${q.length} characters long. Ask it in ${QUESTION_MAX} or fewer.`);
     const id = store.newId(q, new Set([...jobs.keys(), ...failures.keys()]));
-    jobs.set(id, { kind: 'make', question: q, progress: [] });
-    broadcast({ type: 'job', mapId: id, job: 'make', status: 'started', question: q });
+    const inOf = parent?.box ? { mapId: parent.mapId, box: parent.box.id } : parent?.area ? { mapId: parent.mapId, area: parent.area.id } : null;
+    jobs.set(id, { kind: 'make', question: q, progress: [], startedAt: Date.now(), ...(inOf ? { inside: inOf } : {}) });
+    broadcast({ type: 'job', mapId: id, job: 'make', status: 'started', question: q, at: jobs.get(id)!.startedAt });
+    // The map it is the inside of hears that its box or area is being drawn, and again once it's drawn or failed (and
+    // any map it grew out of, so its boxes or its edge link to it).
+    const outer = inOf ? inOf.mapId : parent?.mapId ?? null;
+    if (outer) tellInsides(outer);
     void (async () => {
       try {
-        const r = await makeMap({ root, question: q, agent, model: o.model, agentName: page.name, onProgress: progress(id, 'make') });
+        const r = await makeMap({ root, question: q, agent, model: o.model, agentName: page.name, onProgress: progress(id, 'make'), ...(inside?.length ? { inside } : {}), kind });
         const now = new Date().toISOString();
         const stored: StoredMap = {
           meta: { id, question: q, createdAt: now, updatedAt: now, commit: headCommit(root), makerSession: r.sessionId, explainerSession: null, cost: r.cost, parent },
@@ -195,10 +252,12 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
         endJob(id);
         publishMap(stored);
         broadcast({ type: 'job', mapId: id, job: 'make', status: 'done', question: q });
+        if (outer) tellInsides(outer);
       } catch (err) {
         endJob(id);
         failures.set(id, { question: q, error: errorText(err) });
         broadcast({ type: 'job', mapId: id, job: 'make', status: 'failed', question: q, error: errorText(err) });
+        if (outer) tellInsides(outer);
       }
     })();
     return id;
@@ -210,8 +269,8 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     if (jobs.has(mapId)) throw new HttpError(409, busy);
     const q = question.trim();
     if (!q) throw new HttpError(400, 'Ask a question.');
-    jobs.set(mapId, { kind: 'ask', question: q, progress: [] });
-    broadcast({ type: 'job', mapId, job: 'ask', status: 'started', question: q });
+    jobs.set(mapId, { kind: 'ask', question: q, progress: [], startedAt: Date.now() });
+    broadcast({ type: 'job', mapId, job: 'ask', status: 'started', question: q, at: jobs.get(mapId)!.startedAt });
     void (async () => {
       try {
         // The conversation so far (the last few turns), so a follow-up can lean on what was just said.
@@ -222,8 +281,15 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
         const otherMaps = store.list().filter((m) => m.id !== mapId).slice(0, 30).map((m) => ({ id: m.id, question: m.question }));
         const r = await answer({
           root, map: stored.map, selection, question: q, agent, session: stored.meta.explainerSession, model: o.model,
-          earlier, otherMaps, wordsOnly: opts.wordsOnly, onProgress: progress(mapId, 'ask'),
+          earlier, otherMaps, wordsOnly: opts.wordsOnly, onProgress: progress(mapId, 'ask'), ...(o.openable ? { openable: o.openable } : {}),
         });
+        // A saved map Claude says covers it is offered only while it is still current (fresh.ts); otherwise the
+        // suggestion is a new map, which it already describes.
+        const covers = r.answer.offer?.existing;
+        if (covers) {
+          const saved = store.get(covers.id);
+          if (!saved || !stillCurrent(root, saved)) r.answer.offer = { ...r.answer.offer!, existing: null };
+        }
         const latest = store.get(mapId) ?? stored;
         const next: StoredMap = {
           ...latest,
@@ -275,7 +341,11 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     const a = stored?.answers?.find((x) => x.id === answerId);
     if (!stored || !a?.offer || a.offer.status !== 'pending') throw new HttpError(404, 'No such question waiting for a choice.');
     if (choice === 'words' && jobs.has(mapId)) throw new HttpError(409, busy);
-    const newId = choice === 'map' ? startMap(a.offer.question, { mapId, question: stored.map.question }) : null;
+    const near = (a.offer.near ?? []).flatMap((id) => {
+      const n = stored.map.nodes.find((x) => x.id === id);
+      return n ? [{ id, name: n.name }] : [];
+    });
+    const newId = choice === 'map' ? startMap(a.offer.question, { mapId, question: stored.map.question, ...(near.length ? { near, ...(a.offer.title ? { title: a.offer.title } : {}) } : {}) }, undefined, a.kind ?? null) : null;
     const updated: Answer = { ...a, offer: { ...a.offer, status: choice === 'map' ? 'mapped' : 'answered', mapId: newId } };
     store.save({ ...stored, answers: (stored.answers ?? []).map((x) => (x.id === answerId ? updated : x)) });
     broadcast({ type: 'answerUpdate', mapId, answer: updated });
@@ -360,8 +430,10 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
   const asSelection = (v: unknown): Selection => {
     const s = (v ?? {}) as Record<string, unknown>;
     const ids = (x: unknown) => (Array.isArray(x) ? x.filter((i): i is string => typeof i === 'string').slice(0, 30) : []);
-    return { nodes: ids(s.nodes), edges: ids(s.edges), absences: ids(s.absences) };
+    return { nodes: ids(s.nodes), edges: ids(s.edges), absences: ids(s.absences), areas: ids(s.areas) };
   };
+  /** A kind of map named in a request body, or null. */
+  const asKind = (v: unknown): MapKind | null => (MAP_KINDS as readonly unknown[]).includes(v) ? (v as MapKind) : null;
 
   async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
     const parts = url.pathname.split('/').filter(Boolean).slice(1); // after "api"
@@ -404,7 +476,38 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
         if (job || failures.has(mapId)) return json(res, 200, { meta: null, map: null, report: null, job, failure: failures.get(mapId) ?? null, answers: [], agent: page });
         throw new HttpError(404, 'No such map.');
       }
-      return json(res, 200, { ...stored, report: check(stored.map, root), job, failure: null, answers: stored.answers ?? [], fixes: fixStates(stored), agent: page });
+      return json(res, 200, { ...stored, report: check(stored.map, root), insides: insidesOf(stored), job, failure: null, answers: stored.answers ?? [], fixes: fixStates(stored), agent: page });
+    }
+    // Go inside a box or an area: the map of its inside, made now unless it's drawn or being drawn already (then it is
+    // that one, whatever was asked). Only what the code finds has enough inside it opens (`openable` in core). The
+    // question is theirs when they typed one, else written from the box; the kind of map is theirs to choose.
+    if (mapId && parts[2] === 'inside' && parts.length === 3 && m === 'POST') {
+      const stored = store.get(mapId);
+      if (!stored) throw new HttpError(404, 'No such map.');
+      const body = await readBody(req);
+      const asked = typeof body.question === 'string' ? body.question.trim() : '';
+      const kind = asKind(body.kind);
+      const insides = insidesOf(stored);
+      if (typeof body.area === 'string' && body.area) {
+        const area = stored.map.areas.find((a) => a.id === body.area);
+        if (!area) throw new HttpError(400, 'There is no such area on this map.');
+        const set = insides.areas!;
+        if (set.made[area.id]) return json(res, 200, { id: set.made[area.id] });
+        if (set.making[area.id]) return json(res, 202, { id: set.making[area.id] });
+        const open = set.open[area.id];
+        if (!open) throw new HttpError(400, `There isn't enough in "${area.label}" to draw a map of it.`);
+        const parent = { mapId, question: stored.map.question, area: { id: area.id, name: area.label } };
+        return json(res, 202, { id: startMap(asked || areaInsideQuestion(stored.map, area.id), parent, areaInsideSection(stored.map, area.id, open.functions), kind) });
+      }
+      const box = String(body.box ?? '');
+      const node = stored.map.nodes.find((n) => n.id === box);
+      if (!node) throw new HttpError(400, 'There is no such box on this map.');
+      if (insides.made[box]) return json(res, 200, { id: insides.made[box] });
+      if (insides.making[box]) return json(res, 202, { id: insides.making[box] });
+      const open = insides.open[box];
+      if (!open) throw new HttpError(400, `There isn't enough inside "${node.name}" to draw a map of it.`);
+      const parent = { mapId, question: stored.map.question, box: { id: box, name: node.name } };
+      return json(res, 202, { id: startMap(asked || insideQuestion(stored.map, box), parent, insideSection(stored.map, box, open.functions), kind) });
     }
     // The code behind a box or arrow, or behind the notes on an answer: read and checked now, never stored.
     if (mapId && parts[2] === 'code' && parts.length === 3 && m === 'GET') {
@@ -576,7 +679,16 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
       page = agent;
       broadcast({ type: 'agent', agent });
     },
-    startMap,
+    startMap: (question: string) => {
+      // From the agent's chat: a map for a suggestion still waiting under an answer (Codex asks the person in the chat,
+      // then starts it) is that suggestion taken up, so it is linked back like one taken on the page.
+      const q = question.trim().toLowerCase();
+      for (const meta of store.list()) {
+        const a = [...(store.get(meta.id)?.answers ?? [])].reverse().find((x) => x.offer?.status === 'pending' && x.offer.question.trim().toLowerCase() === q);
+        if (a) return takeOffer(meta.id, a.id, 'map').id!;
+      }
+      return startMap(question);
+    },
     askFromChat,
     lastSeen: () => seen,
     working: () => jobs.size > 0,

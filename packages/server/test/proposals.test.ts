@@ -21,7 +21,6 @@ const LISTENER_ARROWS = [
   { id: 'p1', from: 's4', to: 'pl', kind: 'then', label: 'is heard by', proposed: { kind: 'add' } },
   { id: 'p2', from: 'pl', to: 'u1', kind: 'calls', label: 'runs the rules', proposed: { kind: 'add' } },
 ];
-const needsCode = () => ({ route: 'code', missing: 'What a listener would look like.' });
 
 describe('a map with a proposal', () => {
   it('is made in one round when the proposal sits on confirmed code', async () => {
@@ -60,7 +59,7 @@ describe('a map with a proposal', () => {
 describe('a proposal in an answer', () => {
   it('draws new boxes as proposed and marks what is already on the map as to change or remove', async () => {
     const root = copyCareApp();
-    const agent = scriptedAgent([needsCode, () => ({
+    const agent = scriptedAgent([() => ({
       concept: 'Listen for the announcement and drop the nightly job.',
       refs: ['pl', 'j1'],
       add: { nodes: [LISTENER_BOX], edges: LISTENER_ARROWS },
@@ -80,13 +79,13 @@ describe('a proposal in an answer', () => {
       'Not marked as a proposal: "Listen for conversions" (new boxes and arrows carry their own `proposed`)',
       'Not marked as a proposal: "nope" isn\'t a confirmed box or arrow on this map',
     ]);
-    expect(agent.calls[1]!.prompt).toContain('draw it on the map as proposals');
+    expect(agent.calls[0]!.prompt).toContain('draw it as proposals');
   });
 
   it('does not draw a box proposed as new when the code already has it', async () => {
     const root = copyCareApp();
     const exists = { ...LISTENER_BOX, symbol: 'src/automations/evaluate.ts#evaluateRules' };
-    const agent = scriptedAgent([needsCode, () => ({ concept: 'Add a listener.', refs: [], add: { nodes: [exists], edges: LISTENER_ARROWS } })]);
+    const agent = scriptedAgent([() => ({ concept: 'Add a listener.', refs: [], add: { nodes: [exists], edges: LISTENER_ARROWS } })]);
     const r = await answer({ root, map: careMap(), selection: {}, question: 'q', agent, session: null });
     expect(r.answer.added).toEqual([]);
     expect(r.answer.problems[0]).toBe('Not drawn, pl was proposed as new but the code already has it');

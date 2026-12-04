@@ -73,7 +73,10 @@ export function ExportMenu({ mapId, map, report, added, version }: Props) {
     setProblem(null);
     try {
       const checkedOn = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-      const svg = await exportSvg(map, report, new Set(added), { theme, notes, checkedOn, ...(chosen ? { version: chosen.version } : {}) });
+      // Ways through switched off on the page are left out of the picture too (drawn as shadows).
+      const off = version?.off?.length ? { off: version.off } : {};
+      const drawn = chosen ? { version: { ...chosen.version, ...off } } : version?.off?.length ? { version: { when: 'both' as const, plan: 'both' as const, ...off } } : {};
+      const svg = await exportSvg(map, report, new Set(added), { theme, notes, checkedOn, ...drawn });
       const which = chosen && versions.length > 1 ? `-${chosen.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}` : '';
       const name = `${mapId}${which}${theme === 'dark' ? '-dark' : ''}.${format}`;
       save(name, format === 'svg' ? new Blob([svg], { type: 'image/svg+xml' }) : await pngOf(svg));

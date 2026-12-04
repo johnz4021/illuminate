@@ -18,6 +18,8 @@ export type ExportOptions = {
   checkedOn?: string;
   /** Which version to draw, on a map of a change or with a proposal (views.ts); the page's version by default. */
   version?: Version;
+  /** Only the diagram: no list under it and no footer (a preview, not a picture that has to stand on its own). */
+  bare?: boolean;
 };
 
 const THEMES = {
@@ -33,7 +35,7 @@ const KIND: Record<string, string> = { entry: 'Where it starts', store: 'Saved d
 const PROPOSAL: Record<Proposed['kind'], Record<Proposed['state'], string>> = { add: { pending: 'Proposed', done: 'Now in the code' }, change: { pending: 'Would change', done: 'Changed' }, remove: { pending: 'Would be removed', done: 'Removed' } };
 const QUIET: Record<Proposed['kind'], string> = { add: 'New', change: 'Changed', remove: 'Removed' };
 const CHANGE: Record<Change, { label: string; mark: string }> = { added: { label: 'Added', mark: '+' }, changed: { label: 'Changed', mark: '~' }, removed: { label: 'Removed', mark: '−' } };
-const GHOST: Record<Ghost, string> = { later: 'Not there yet', gone: 'Gone', unbuilt: 'Not built yet', other: 'Other option', dropped: 'Would go' };
+const GHOST: Record<Ghost, string> = { later: 'Not there yet', gone: 'Gone', unbuilt: 'Not built yet', other: 'Other option', dropped: 'Would go', off: 'Switched off' };
 const LABEL_H = 24;
 const PAD = 24;
 const LINE = 20;
@@ -91,7 +93,7 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
   /** A proposal's look; without a check report, what the map proposes, still to be built. */
   const proposalAt = (id: string, proposed?: { kind: Proposed['kind'] }): Proposed | null => (report ? marks.proposal(id) : proposed ? { kind: proposed.kind, state: 'pending' } : null);
   const changeColour = (c: Change | null) => (c === 'added' ? t.ok : c === 'removed' ? t.dead : c === 'changed' ? t.changed : null);
-  const seen = { ghost: false, change: new Set<Change>() };
+  const seen = { ghost: false, off: false, change: new Set<Change>() };
 
   // Ways through: each named one in its colour, as on the page (a box by its own name, an arrow by its own or its ends').
   const ways = layout.branches ?? [];
@@ -175,7 +177,8 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
     const prop = eid && !ghost ? proposalAt(eid, edge?.proposed) : null;
     const change = eid && !ghost ? marks.drawnAs(marks.changeOf(eid)) : null;
     const pending = !!prop && prop.state === 'pending' && !prop.quiet;
-    if (ghost) seen.ghost = true;
+    if (ghost === 'off') seen.off = true;
+    else if (ghost) seen.ghost = true;
     if (change) seen.change.add(change);
     const loop = !!eid && back.has(eid);
     const way = l.absence || ghost ? null : linkWay(l);
@@ -191,7 +194,8 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
     const prop = ghost ? null : proposalAt(n.id, n.proposed);
     const change = ghost ? null : marks.drawnAs(marks.changeOf(n.id));
     const pending = !!prop && prop.state === 'pending' && !prop.quiet;
-    if (ghost) seen.ghost = true;
+    if (ghost === 'off') seen.off = true;
+    else if (ghost) seen.ghost = true;
     if (change) seen.change.add(change);
     const way = ghost ? null : nodeWay(n.id);
     const stroke = ghost ? t.line : changeColour(change) ?? way ?? (pending ? t.ai : t.ink);
@@ -243,7 +247,8 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
       body.push(`<text x="${r1(x + 14)}" y="${r1(ty)}" font-size="10.5"${badge ? ' font-weight="600"' : ''} fill="${badge ? badgeColour : t.muted}">${esc(head)}</text>`);
       ty += 18;
     }
-    for (const line of wrapWords(n.name, Math.floor((w - 28) / 8.4), h > 80 ? 2 : 1)) {
+    const name = change === 'changed' && marks.when === 'before' && n.nameBefore ? n.nameBefore : n.name;
+    for (const line of wrapWords(name, Math.floor((w - 28) / 8.4), h > 80 ? 2 : 1)) {
       body.push(`<text x="${r1(x + 14)}" y="${r1(ty)}" font-size="14.5" font-weight="600" fill="${nameColour}"${strike}>${esc(line)}</text>`);
       ty += 18;
     }
@@ -303,6 +308,7 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
   if (links.some((l) => l.absence)) keys.push('red dashed arrows are missing connections');
   if (links.some((l) => !l.ok) || map.nodes.some((n) => report?.nodes[n.id]?.status === 'unconfirmed')) keys.push('? marks what the checker couldn\'t find in the code');
   if (seen.ghost) keys.push('faint outlines aren\'t in this version');
+  if (seen.off) keys.push('faint outlines are on ways through left out of this picture');
   if (seen.change.size) keys.push([...seen.change].map((c) => `${c === 'added' ? 'green' : c === 'changed' ? 'amber' : 'red'}: ${c}`).join(', ') + (report?.since?.commit ? ` since ${report.since.commit.slice(0, 7)}` : ''));
   if (map.nodes.some((n) => n.proposed) || links.some((l) => l.proposed)) keys.push(ways.length ? 'dashed parts are proposed, not built (in their way\'s colour)' : 'purple dashed parts are proposed, not built');
   if (keys.length) list.push({ text: `Key: ${keys.join(' · ')}`, tone: 'muted' });
@@ -312,6 +318,7 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
       if (text) for (const [i, line] of wrapWords(`${n.name}: ${text}`, Math.max(40, Math.floor((width - 2 * PAD) / 7)), 6).entries()) list.push({ text: i ? `   ${line}` : line, tone: 'muted' });
     }
   }
+  if (o.bare) list.length = 0;
   const listTop = minY + diagramH + 4;
   list.forEach((row, i) => {
     const y = listTop + 14 + i * LINE;
@@ -320,7 +327,8 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
       let x = minX + PAD;
       body.push(`<text x="${r1(x)}" y="${r1(y)}" font-size="12.5" font-weight="600" fill="${t.ink}">Ways through</text>`);
       x += 96;
-      for (const [label, colour] of [[journey ? 'Main path' : 'Shared', t.ink] as const, ...ways.map((wName, k) => [wName, BRANCH[o.theme][k % BRANCH[o.theme].length]!] as const)]) {
+      const left = new Set(version.off ?? []);
+      for (const [label, colour] of [[journey ? 'Main path' : 'Shared', t.ink] as const, ...ways.map((wName, k) => [left.has(wName) ? `${wName} (left out)` : wName, BRANCH[o.theme][k % BRANCH[o.theme].length]!] as const)]) {
         body.push(`<rect x="${r1(x)}" y="${r1(y - 10)}" width="12" height="12" rx="3" fill="${colour}" fill-opacity="${colour === t.ink ? 0 : 0.18}" stroke="${colour}" stroke-width="1.5"/>`);
         body.push(`<text x="${r1(x + 18)}" y="${r1(y)}" font-size="12.5" fill="${t.ink}">${esc(label)}</text>`);
         x += 18 + label.length * 7 + 22;
@@ -333,8 +341,8 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
     } else body.push(`<text x="${r1(minX + PAD)}" y="${r1(y)}" font-size="12.5"${row.bold ? ' font-weight="600"' : ''} fill="${t[row.tone]}">${esc(row.text)}</text>`);
   });
   const footY = listTop + 14 + list.length * LINE + (list.length ? 12 : 0);
-  body.push(`<text x="${r1(minX + PAD)}" y="${r1(footY)}" font-size="11" fill="${t.muted}">${esc(proven(report, o.checkedOn))}</text>`);
-  const height = footY - minY + 14;
+  if (!o.bare) body.push(`<text x="${r1(minX + PAD)}" y="${r1(footY)}" font-size="11" fill="${t.muted}">${esc(proven(report, o.checkedOn))}</text>`);
+  const height = o.bare ? listTop - minY : footY - minY + 14;
   body[defsAt] = `<defs>${[...markers].map(([colour, id]) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="${colour}"/></marker>`).join('')}</defs>`;
 
   return [

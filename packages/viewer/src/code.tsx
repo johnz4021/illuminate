@@ -127,11 +127,23 @@ export function ItemCode({ mapId, itemId, change, since, stamp, jump }: { mapId:
   return <>{toggle}<Blocks view={view} jump={jump} before={when === 'before'} what="cited line" /></>;
 }
 
-/** The lines an answer points at, with its notes beside them. Nothing when it has none. */
-export function AnswerCode({ mapId, answerId, stamp }: { mapId: string; answerId: string; stamp: unknown }) {
-  const view = useCode(() => api.answerCode(mapId, answerId), [mapId, answerId, stamp]);
-  if (!view || (!view.blocks.length && !view.missing)) return null;
-  return <Blocks view={view} what="note" />;
+/**
+ * The lines an answer points at, with its notes beside them, folded away under the reply until the person opens them:
+ * a few notes each open a whole function, and shown at once they buried a short reply. `count` is how many notes the
+ * answer has; nothing is read until it's opened.
+ */
+export function AnswerCode({ mapId, answerId, count, stamp }: { mapId: string; answerId: string; count: number; stamp: unknown }) {
+  const [open, setOpen] = useState(false);
+  const view = useCode(() => (open ? api.answerCode(mapId, answerId) : Promise.resolve(null)), [mapId, answerId, stamp, open]);
+  if (!count) return null;
+  return (
+    <>
+      <button className="link-btn small answer-code-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Hide the code' : `Show the ${count === 1 ? 'line' : `${count} lines`} in the code`}
+      </button>
+      {open && view && (view.blocks.length > 0 || view.missing > 0) && <Blocks view={view} what="note" />}
+    </>
+  );
 }
 
 /** Whether code is shown under a selected box: off until the person opens it, which keeps the bubble small (remembered). */

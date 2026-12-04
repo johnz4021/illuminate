@@ -2,6 +2,7 @@
 export {
   Absence,
   Area,
+  Branch,
   CodeMap,
   Edge,
   EdgeKind,
@@ -47,3 +48,4 @@ export {
   type ScreenCheck,
   type ScreenShow,
 } from './screens';
+export { openable, openableAreas, type Inside, type OpenableOptions } from './inside';

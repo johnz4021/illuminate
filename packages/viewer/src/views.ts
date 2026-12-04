@@ -7,13 +7,19 @@ import type { CheckReport, CodeMap } from './types';
 
 export type When = 'both' | 'before' | 'after';
 export type Change = 'added' | 'changed' | 'removed';
-/** Not in the version shown: added after it (`later`), removed before it (`gone`), or a proposal's shadow (plan.ts). */
-export type Ghost = 'later' | 'gone' | 'unbuilt' | 'other' | 'dropped';
+/**
+ * Not in the version shown: added after it (`later`), removed before it (`gone`), a proposal's shadow (plan.ts), or on a
+ * way through switched off in the key (`off`).
+ */
+export type Ghost = 'later' | 'gone' | 'unbuilt' | 'other' | 'dropped' | 'off';
 /** A proposal as drawn; `quiet` when it is shown as part of the code with the change made (drawn solid, plain badge). */
 export type Proposed = { kind: 'add' | 'change' | 'remove'; state: 'pending' | 'done'; quiet?: boolean };
 
-/** A version a map can be shown in: on a map of a change, `when`; on a map with a proposal, `plan`. */
-export type Version = { when: When; plan: Plan };
+/**
+ * A version a map can be shown in: on a map of a change, `when`; on a map with a proposal, `plan`. `off`: ways through
+ * switched off in the key, drawn as shadows.
+ */
+export type Version = { when: When; plan: Plan; off?: readonly string[] };
 export type VersionChoice = { id: string; version: Version; label: string; title: string };
 
 /** Whether a map compares the code with a commit. */
@@ -58,6 +64,11 @@ export function marksIn(map: CodeMap, report: CheckReport | null, version: Versi
     return e?.branch ?? end(e?.to) ?? end(e?.from) ?? null;
   };
   const proposalOf = (id: string) => report?.nodes[id]?.proposal ?? report?.edges[id]?.proposal ?? null;
+  const off = new Set(version.off ?? []);
+  const switchedOff = (id: string): Ghost | null => {
+    const way = off.size ? wayOf(id) : null;
+    return way && off.has(way) ? 'off' : null;
+  };
   return {
     when,
     plan,
@@ -70,7 +81,7 @@ export function marksIn(map: CodeMap, report: CheckReport | null, version: Versi
       return pr && planMarks(plan, pr, wayOf(id)) ? { ...pr, quiet: plan !== 'both' } : null;
     },
     /** What isn't part of the version shown stays on the map as a shadow. */
-    ghost: (id: string): Ghost | null => (when === 'before' && changeOf(id) === 'added' ? 'later' : when === 'after' && changeOf(id) === 'removed' ? 'gone' : planGhost(plan, proposalOf(id), wayOf(id))),
+    ghost: (id: string): Ghost | null => (when === 'before' && changeOf(id) === 'added' ? 'later' : when === 'after' && changeOf(id) === 'removed' ? 'gone' : planGhost(plan, proposalOf(id), wayOf(id)) ?? switchedOff(id)),
     /** In a single version nothing is "added" or "removed": it is simply there, or a shadow. What changed keeps its mark. */
     drawnAs: (kind: Change | null): Change | null => (when === 'both' || kind === 'changed' ? kind : null),
   };

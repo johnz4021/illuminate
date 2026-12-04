@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parseMap } from '@illuminate/core';
 import { chooseLayout, layoutMap, layoutRouted, type Box, type Layout } from '../src/layout';
 import { boxAt } from '../src/paths';
-import { measureScene, samplePath, scoreLayout, type Scene } from '../src/score';
+import { measureScene, READABLE, samplePath, scoreLayout, WEIGHTS, type Scene } from '../src/score';
 import type { CodeMap } from '../src/types';
 
 const cites = [{ file: 'src/a.ts', line: 1, text: 'x' }];
@@ -73,6 +73,14 @@ describe('measuring a drawn map', () => {
     expect(s.crossings).toBe(1);
     expect(s.stacked).toBe(1);
     expect(s.hidden).toBe(2);
+  });
+
+  it('counts shrinking past where words can be read as worse than a few crossings', () => {
+    const at = (fit: number): Scene => ({ boxes: [], titles: [], arrows: [], labels: [], hidden: 0, width: 1400 / fit, height: 100 });
+    const [a, b, c] = [measureScene(at(0.8)).score, measureScene(at(READABLE)).score, measureScene(at(0.4)).score];
+    expect(c - b).toBeGreaterThan(2 * (b - a));
+    // A map shrunk to a third, tidy, against the same map wrapped onto rows at 0.7 with five crossings.
+    expect(measureScene(at(0.32)).score).toBeGreaterThan(measureScene(at(0.7)).score + 5 * WEIGHTS.crossings);
   });
 });
 

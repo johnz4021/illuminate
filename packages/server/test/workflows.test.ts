@@ -7,13 +7,12 @@ import { progressOf, secretGuard } from '../src/agent';
 import { answer, citedExcerpts } from '../src/explainer';
 import { applyFix, connectAfterFix, proposeFix, undoFix } from '../src/fixes';
 import { makeMap } from '../src/maker';
-import { ANSWER_SCHEMA, MAP_PATCH_SCHEMA, MAP_SCHEMA, QUICK_ANSWER_SCHEMA, RawFix } from '../src/schemas';
+import { ANSWER_SCHEMA, MAP_PATCH_SCHEMA, MAP_SCHEMA, RawFix } from '../src/schemas';
 import { CARE_MAP, LISTENER_FIX, cleanup, copyCareApp, scriptedAgent } from './helpers';
 
 afterAll(cleanup);
 
 /** The map-only first try saying it needs the code. */
-const needsCode = (missing = 'How the nightly job picks patients.') => () => ({ route: 'code', missing });
 
 const careMap = () => {
   const r = parseMap(CARE_MAP);
@@ -115,52 +114,49 @@ describe('makeMap', () => {
 });
 
 describe('answer', () => {
-  it('answers from the map alone when it can: no tools, map and session unchanged, refs with their status', async () => {
+  it('answers in one request: the map, the code around its citations and the conversation, with read-only tools', async () => {
     const root = copyCareApp();
     const agent = scriptedAgent([() => ({
-      route: 'answer',
       concept: 'This is where the app tells the rest of the system a patient enrolled. Nothing is listening.',
       how: 'markConverted emits patient.converted on the event bus; no code subscribes to it.',
       code: 'src/patients/service.ts:6 bus.emit',
       refs: ['s4', 'miss', 'invented'],
       moves: { focus: 's4', highlight: ['s4', 'miss', 'u1', 'nope'] },
-    })]);
+    })], { reads: false });
     const earlier = [{ question: 'What starts this?', concept: 'Staff press Convert.' }];
     const r = await answer({ root, map: careMap(), selection: { nodes: ['s4'] }, question: 'What does this do?', agent, session: 'session-0', earlier });
     expect(r.answer.refs).toEqual([{ id: 's4', status: 'confirmed' }, { id: 'miss', status: 'confirmed' }, { id: 'invented', status: 'unknown' }]);
     expect(r.answer.moves).toEqual({ focus: 's4', highlight: ['s4', 'miss', 'u1'] });
-    expect(r.answer).toMatchObject({ source: 'map', added: [], fix: null });
+    expect(r.answer).toMatchObject({ source: 'map', added: [], fix: null, offer: null });
     expect(agent.calls).toHaveLength(1);
-    const quick = agent.calls[0]!;
-    expect(quick).toMatchObject({ schema: QUICK_ANSWER_SCHEMA, tools: [], resume: null });
-    expect(quick.prompt).toContain('- s4: box "Announces “converted”"');
-    expect(quick.prompt).toContain('(cited by s4)'); // the code around what the map cites, read by plain code
-    expect(quick.prompt).toContain('- "What starts this?": Staff press Convert.');
-    expect(r.sessionId).toBe('session-0'); // what Claude read in the code earlier carries on
+    const call = agent.calls[0]!;
+    expect(call).toMatchObject({ schema: ANSWER_SCHEMA, resume: null });
+    expect(call.tools).toBeUndefined(); // Read, Grep and Glob
+    expect(call.prompt).toContain('- s4: box "Announces “converted”"');
+    expect(call.prompt).toContain('(cited by s4)'); // the code around what the map cites, read by plain code
+    expect(call.prompt).toContain('## The conversation so far on this map (oldest first)');
+    expect(call.prompt).toContain('- "What starts this?": Staff press Convert.');
+    expect(call.prompt).toContain('If the map and the code above answer the question fully and precisely, answer straight away');
+    expect(r.sessionId).toBe('session-0');
     expect(r.map).toEqual(careMap());
   });
 
-  it('gives both steps the conversation so far, so a follow-up knows what "that" was', async () => {
+  it('says the reply looked in the code when Claude read some, whether the agent reports it or Claude says so', async () => {
     const root = copyCareApp();
-    const agent = scriptedAgent([needsCode('The listener code.'), () => ({ concept: 'It announces it.', refs: ['s4'] })]);
-    const earlier = [{ question: 'Why is the email late?', concept: 'Nothing listens for the announcement.' }];
-    await answer({ root, map: careMap(), selection: {}, question: 'Show me that in the code', agent, session: null, earlier });
-    for (const call of agent.calls) {
-      expect(call.prompt).toContain('## The conversation so far on this map (oldest first)');
-      expect(call.prompt).toContain('- "Why is the email late?": Nothing listens for the announcement.');
-    }
-    expect(agent.calls).toHaveLength(2);
+    const reply = (extra = {}) => () => ({ concept: 'It announces it.', refs: ['s4'], ...extra });
+    expect((await answer({ root, map: careMap(), selection: {}, question: 'q', agent: scriptedAgent([reply()]), session: null })).answer.source).toBe('code');
+    expect((await answer({ root, map: careMap(), selection: {}, question: 'q', agent: scriptedAgent([reply({ readCode: true })], { reads: false }), session: null })).answer.source).toBe('code');
+    expect((await answer({ root, map: careMap(), selection: {}, question: 'q', agent: scriptedAgent([reply()], { reads: false }), session: null })).answer.source).toBe('map');
   });
 
   it('puts a picture of the screen on an existing box when asked what it looks like, and says when one can\'t be shown', async () => {
     const root = copyCareApp();
     const sketch = (text: string) => ({ kind: 'sketch', file: 'src/ui/PatientHeader.tsx', elements: [{ kind: 'button', text }], highlight: text });
     const agent = scriptedAgent([
-      needsCode('What the button looks like.'),
       () => ({ concept: 'It is this button.', refs: ['s1'], screens: [{ node: 's1', screen: sketch('Mark as converted') }, { node: 's2', screen: sketch('Archive patient') }, { node: 'nope', screen: sketch('Mark as converted') }] }),
     ]);
     const r = await answer({ root, map: careMap(), selection: { nodes: ['s1'] }, question: 'What does this look like?', agent, session: null });
-    expect(agent.calls[1]!.prompt).toContain('put `{ "node": "<box id>", "screen": { … } }` in `screens`');
+    expect(agent.calls[0]!.prompt).toContain('put `{ "node": "<box id>", "screen": { … } }` here');
     expect(r.answer).toMatchObject({ screens: ['s1'], added: [] });
     expect(r.map.nodes.find((n) => n.id === 's1')!.screen).toMatchObject({ kind: 'sketch', highlight: 'Mark as converted' });
     expect(r.map.nodes.find((n) => n.id === 's2')!.screen).toBeUndefined();
@@ -175,50 +171,69 @@ describe('answer', () => {
     const props = (schema: Record<string, unknown>) => Object.keys((schema as { properties: Record<string, unknown> }).properties);
     expect(props(ANSWER_SCHEMA)).not.toContain('how');
     expect(props(ANSWER_SCHEMA)).not.toContain('code');
-    expect(props(QUICK_ANSWER_SCHEMA)).not.toContain('how');
     const node = (MAP_SCHEMA as { properties: { nodes: { items: { properties: { explain: Record<string, unknown> } } } } }).properties.nodes.items.properties.explain;
     expect(props(node)).toEqual(['concept']);
     const patchNode = (MAP_PATCH_SCHEMA as { properties: { nodes: { items: { properties: { explain: Record<string, unknown> } } } } }).properties.nodes.items.properties.explain;
     expect(props(patchNode)).toEqual(['concept']);
   });
 
-  it('says when a question is about a different part of the app, and points at a saved map that covers it', async () => {
+  it('answers a question about a different part of the app, and suggests a map of its own under it, or a saved one', async () => {
     const root = copyCareApp();
     const otherMaps = [{ id: 'billing', question: 'How does billing work?' }];
     const agent = scriptedAgent([
-      () => ({ route: 'elsewhere', newQuestion: 'How do invoices get sent?', existingMap: 'billing' }),
-      () => ({ route: 'elsewhere', newQuestion: '', existingMap: 'made-up' }),
+      () => ({ concept: 'Invoices aren\'t part of this map.', suggest: { question: 'How do invoices get sent?', title: 'Sending invoices', existingMap: 'billing', kind: 'flow' } }),
+      () => ({ concept: 'Not here.', suggest: { question: 'and invoices?', existingMap: 'made-up' } }),
     ]);
     const r = await answer({ root, map: careMap(), selection: {}, question: 'and invoices?', agent, session: 'session-0', otherMaps });
-    expect(r.answer).toMatchObject({ concept: '', added: [], fix: null, offer: { question: 'How do invoices get sent?', existing: otherMaps[0], status: 'pending', mapId: null } });
-    expect(agent.calls).toHaveLength(1); // no search: they choose first
+    expect(r.answer).toMatchObject({ concept: 'Invoices aren\'t part of this map.', added: [], fix: null, kind: 'flow', offer: { question: 'How do invoices get sent?', title: 'Sending invoices', existing: otherMaps[0], status: 'pending', mapId: null } });
+    expect(r.answer.offer!.asked).toBeUndefined();
+    expect(agent.calls).toHaveLength(1);
     expect(agent.calls[0]!.prompt).toContain('- billing: "How does billing work?"');
-    expect(r.sessionId).toBe('session-0');
     expect(r.map).toEqual(careMap());
 
     const r2 = await answer({ root, map: careMap(), selection: {}, question: 'and invoices?', agent, session: null, otherMaps });
     expect(r2.answer.offer).toMatchObject({ question: 'and invoices?', existing: null }); // only maps that exist
+    expect(r2.answer.offer!.title).toBeUndefined(); // the page cuts the question short instead
   });
 
-  it('treats a question about something selected as about this map', async () => {
+  it('links a suggested map to the boxes it touches: the ones Claude names, else the selection, else the box the answer is about', async () => {
     const root = copyCareApp();
-    const agent = scriptedAgent([() => ({ route: 'elsewhere', newQuestion: 'x' }), () => ({ concept: 'It announces it.', refs: ['s4'] })]);
-    const r = await answer({ root, map: careMap(), selection: { nodes: ['s4'] }, question: 'and this?', agent, session: null });
-    expect(r.answer).toMatchObject({ source: 'code', offer: null, concept: 'It announces it.' });
+    const reply = (near?: string[]) => () => ({ concept: 'Invoices start here.', refs: ['s2', 's3'], moves: { focus: 's3', highlight: ['s2', 's3'] }, suggest: { question: 'How do invoices get sent?', ...(near ? { near } : {}) } });
+    const agent = scriptedAgent([reply(['s4', 'nope']), reply(), reply()]);
+    const ask = (selection: { nodes?: string[] }) => answer({ root, map: careMap(), selection, question: 'and invoices?', agent, session: null });
+    expect((await ask({ nodes: ['s1'] })).answer.offer?.near).toEqual(['s4']); // Claude's, ids not on the map dropped
+    expect((await ask({ nodes: ['s1'] })).answer.offer?.near).toEqual(['s1']); // what they selected
+    expect((await ask({})).answer.offer?.near).toEqual(['s3']); // the one box the answer focuses on, not its whole path
   });
 
-  it('answers in words from the code, drawing nothing and proposing nothing', async () => {
+  it('leaves out a suggested map when the reply already drew on this map, unless they asked for one', async () => {
+    const root = copyCareApp();
+    const drew = () => ({
+      concept: 'The rules only run at night.',
+      add: { nodes: [{ id: 'n-filter', area: 'jobs', name: 'Only yesterday\'s patients', evidence: [{ file: 'src/jobs/nightly.ts', line: 9, text: 'createdAfter: yesterday' }] }] },
+      suggest: { question: 'How does the nightly job work?' },
+    });
+    const r = await answer({ root, map: careMap(), selection: {}, question: 'Where do the rules run?', agent: scriptedAgent([drew]), session: null });
+    expect(r.answer.added).toEqual(['n-filter']);
+    expect(r.answer.offer).toBeNull();
+    const asked = await answer({ root, map: careMap(), selection: {}, question: 'Make a new map of where the rules run', agent: scriptedAgent([drew]), session: null });
+    expect(asked.answer.offer).toMatchObject({ question: 'How does the nightly job work?', asked: true });
+  });
+
+  it('answers in words from the code, drawing nothing, proposing nothing and suggesting nothing', async () => {
     const root = copyCareApp();
     const agent = scriptedAgent([() => ({
       concept: 'Invoices aren\'t in this app.',
       add: { nodes: [{ id: 'n-filter', area: 'jobs', name: 'Only yesterday\'s patients', evidence: [{ file: 'src/jobs/nightly.ts', line: 9, text: 'createdAfter: yesterday' }] }] },
       fix: LISTENER_FIX,
+      suggest: { question: 'How do invoices get sent?' },
     })]);
     const r = await answer({ root, map: careMap(), selection: {}, question: 'How do invoices get sent?', agent, session: null, wordsOnly: true });
-    expect(agent.calls).toHaveLength(1); // straight to the code
+    expect(agent.calls).toHaveLength(1);
     expect(agent.calls[0]!.schema).toBe(ANSWER_SCHEMA);
     expect(agent.calls[0]!.prompt).toContain('different part of the app');
-    expect(r.answer).toMatchObject({ source: 'code', concept: 'Invoices aren\'t in this app.', added: [], fix: null });
+    expect(agent.calls[0]!.prompt).not.toContain('## What can come with your answer');
+    expect(r.answer).toMatchObject({ source: 'code', concept: 'Invoices aren\'t in this app.', added: [], fix: null, offer: null });
     expect(r.map).toEqual(careMap());
   });
 
@@ -231,25 +246,14 @@ describe('answer', () => {
     expect(text).not.toContain('.env');
   });
 
-  it('goes to the code when the map isn\'t enough, if the quick try fails, or when asked not to try', async () => {
+  it('says so when Claude\'s answer can\'t be read', async () => {
     const root = copyCareApp();
-    const reply = () => ({ concept: 'The rules only run in a nightly job.', refs: ['j1'] });
-    const agent = scriptedAgent([needsCode('How the nightly job picks patients.'), reply, () => ({ nonsense: true }), reply, reply]);
-    const r = await answer({ root, map: careMap(), selection: {}, question: 'Where do the rules run?', agent, session: 'session-0' });
-    expect(r.answer).toMatchObject({ source: 'code', concept: 'The rules only run in a nightly job.', cost: 0.02 });
-    expect(agent.calls[1]).toMatchObject({ schema: ANSWER_SCHEMA, resume: 'session-0' });
-    expect(agent.calls[1]!.tools).toBeUndefined(); // Read, Grep and Glob
-    expect(agent.calls[1]!.prompt).toContain("## Why the map alone wasn't enough\nHow the nightly job picks patients.");
-
-    expect((await answer({ root, map: careMap(), selection: {}, question: 'Where?', agent, session: null })).answer.source).toBe('code');
-    expect(agent.calls[3]!.schema).toBe(ANSWER_SCHEMA);
-    await answer({ root, map: careMap(), selection: {}, question: 'Where?', agent, session: null, quick: false });
-    expect(agent.calls.map((c) => c.schema === QUICK_ANSWER_SCHEMA)).toEqual([true, false, true, false, false]);
+    await expect(answer({ root, map: careMap(), selection: {}, question: 'Where?', agent: scriptedAgent([() => ({ nonsense: true })]), session: null })).rejects.toThrow("Claude's answer couldn't be read");
   });
 
   it('draws what it found when the checker confirms it, and drops what it can\'t confirm', async () => {
     const root = copyCareApp();
-    const agent = scriptedAgent([needsCode(), () => ({
+    const agent = scriptedAgent([() => ({
       concept: 'The rules only run in a nightly job.',
       refs: ['j1', 'n-filter'],
       add: {
@@ -266,17 +270,16 @@ describe('answer', () => {
     expect(r.map.nodes.map((n) => n.id)).not.toContain('n-wrong');
     expect(r.answer.problems).toEqual(['Not drawn, couldn\'t confirm n-wrong: src/jobs/nightly.ts:3: "retryFailed(" isn\'t on line 3 or near it']);
     expect(r.report.summary.unconfirmed).toBe(0);
-    expect(agent.calls[1]!.resume).toBe('session-0');
   });
 
   it('turns a change request into a validated fix proposal and never edits', async () => {
     const root = copyCareApp();
-    const agent = scriptedAgent([needsCode('The change itself.'), () => ({ concept: 'Listen for the announcement.', refs: ['miss'], fix: LISTENER_FIX })]);
+    const agent = scriptedAgent([() => ({ concept: 'Listen for the announcement.', refs: ['miss'], fix: LISTENER_FIX })]);
     const r = await answer({ root, map: careMap(), selection: { absences: ['miss'] }, question: 'Make the email go out right away', agent, session: null });
     expect(r.answer.fix).toMatchObject({ summary: LISTENER_FIX.summary, files: [{ file: 'src/automations/listeners.ts', change: 'create', hash: null }] });
     expect(r.answer.fix!.diff).toContain("+ bus.on('patient.converted', ({ patientId }) => evaluateRules({ patientId }));");
     expect(existsSync(join(root, 'src/automations/listeners.ts'))).toBe(false);
-    expect(agent.calls[1]!.prompt).toContain('- miss: missing connection: Nothing listens for patient.converted');
+    expect(agent.calls[0]!.prompt).toContain('- miss: missing connection: Nothing listens for patient.converted');
   });
 });
 

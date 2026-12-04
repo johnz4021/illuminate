@@ -15,8 +15,11 @@ export type MapMeta = {
   makerSession: string | null;
   explainerSession: string | null;
   cost: number;
-  /** The map this one was started from, when a question there turned out to be about something else. */
-  parent?: { mapId: string; question: string } | null;
+  /**
+   * The map this one grew out of: its inside (`box`, `area`), or a map of its own suggested under a reply there, which
+   * the boxes it touches (`near`) link to, named by the suggestion's few words (`title`).
+   */
+  parent?: { mapId: string; question: string; box?: { id: string; name: string }; area?: { id: string; name: string }; near?: { id: string; name: string }[]; title?: string } | null;
 };
 /** Where a proposed fix stands. Undo isn't saved: it needs the files as they were, which only the running server has. */
 export type SavedFix = { status: 'proposed' | 'applied' | 'rejected'; edgeId?: string | null; closed?: string[] };

@@ -344,13 +344,16 @@ export function createCodex(kit: ChannelKit, o: { partChars: number; queue?: Que
       // Asked on the map: the answer is there.
       if (queue && !e.fromChat) return 'The checked answer is on the map. Acknowledge briefly.';
       const offer = a?.offer?.status === 'pending' ? a.offer : null;
-      if (offer) {
-        return `That question is about a different part of the app than this map shows. The map offers ${offer.existing ? `the map that already covers it ("${offer.existing.question}"), or ` : ''}a new map for "${offer.question}". Ask the person in a sentence whether they want a new map; if they do, call illuminate_map with that question.`;
-      }
+      const askAbout = offer
+        ? `Then ask the person in a sentence whether they want ${offer.existing ? `the map that already covers it ("${offer.existing.question}"), or ` : ''}a new map for "${offer.question}"; if they do, call illuminate_map with that question exactly as written, so the new map is linked to this one.`
+        : '';
+      // Answers saved before every reply came with an answer: only the offer.
+      if (offer && !a?.concept) return `That question is about a different part of the app than this map shows. ${askAbout.replace(/^Then a/, 'A')}`;
       // Asked in the chat: the reply belongs there, so hand back the checked answer to post.
       if (a) {
         return [
           'illuminate checked the answer and lit up what it is about on the map. Post the reply between the lines to the person as your answer, unchanged: keep the code blocks and line numbers exactly as they are, and add nothing about the code that isn\'t in it.',
+          ...(askAbout ? [`It also suggests a map of its own. ${askAbout}`] : []),
           '---',
           chatReply(root, a),
           '---',

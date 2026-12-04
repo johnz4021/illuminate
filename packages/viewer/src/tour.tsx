@@ -1,7 +1,8 @@
 // The walkthrough, as a bubble on the map: the stop's text and the buttons to move through it sit together, next to
 // the boxes it lights up. The camera leaves room for it (see `TOUR_ROOM` in graph.tsx). It shows no picture of a
 // page: the boxes it lights up carry theirs on the map, and selecting one shows it full size in the box's bubble, so a
-// picture here only covered the map.
+// picture here only covered the map. Its first stop answers the question, so it is the overview, not a numbered stop:
+// the stops after it count from 1.
 import { Markdown } from './markdown';
 import type { CodeMap } from './types';
 
@@ -23,7 +24,7 @@ export function TourBubble({ map, stop: i, onTour, onAsk }: TourBubbleProps) {
     <section className="card card-focus tour-bubble" aria-label="Walkthrough" aria-live="polite">
       <button className="card-close" aria-label="Leave the walkthrough" title="Leave the walkthrough (Esc)" onClick={() => onTour(null)}>×</button>
       <div className="tour-head">
-        <span className="eyebrow">Walkthrough, stop {i + 1} of {map.tour.length}</span>
+        <span className="eyebrow">{i === 0 ? 'Overview' : `Walkthrough, stop ${i} of ${map.tour.length - 1}`}</span>
         <span className="dots" aria-hidden="true">
           {map.tour.map((t, n) => <i key={t.id} className={cls(n === i && 'on', n < i && 'done')} />)}
         </span>

@@ -1,7 +1,7 @@
 // What the model must return, as JSON Schema for structured output. Derived from the map format's zod schemas, so the
 // two can't drift. Output is still validated with zod (and the map with `parseMap`) after it comes back.
 import { z } from 'zod';
-import { Absence, Area, CodeMap, Edge, Evidence, Node, Proposal, Screen } from '@illuminate/core';
+import { Absence, Area, Branch, CodeMap, Edge, Evidence, Node, Proposal, Screen } from '@illuminate/core';
 
 /** Keywords some structured-output validators reject; zod and `parseMap` enforce them after the fact anyway. */
 const STRIP = new Set(['$schema', '$id', 'pattern', 'default', 'format']);
@@ -60,23 +60,32 @@ export const RawAnswer = z.object({
   screens: z.array(z.object({ node: z.string(), screen: Screen })).max(4).optional(),
   /** Boxes or arrows already on the map that a suggested change would alter or remove (new ones go in `add`, marked there). */
   propose: z.array(z.object({ id: z.string(), proposed: Proposal })).max(12).optional(),
-  fix: RawFix.optional(),
-});
-
-/** The first try, from the map alone (no tools): answer it, send it on to Claude with the code, or say it's elsewhere. */
-export const RawQuickAnswer = RawAnswer.pick({ refs: true, moves: true, notes: true }).extend({
   /**
-   * `answer`: the map and the excerpts fully answer it. `code`: about this map, but needs code it doesn't show.
-   * `elsewhere`: about a different part of the app than this map covers.
+   * Boxes and arrows already on the map that a way through this answer draws passes through, with that way's name (new
+   * ones carry their own `branch`). Drawing only, like `branch`: the checker ignores it, and hiding the answer undoes it.
    */
-  route: z.enum(['answer', 'code', 'elsewhere']),
-  /** For `code`: what Claude would need to look at, which guides the search that follows. */
-  missing: z.string().default(''),
-  /** For `elsewhere`: the question as a new map would ask it. */
-  newQuestion: z.string().default(''),
-  /** For `elsewhere`: the id of a saved map that already covers it, if one does. */
-  existingMap: z.string().default(''),
-  concept: z.string().default(''),
+  ways: z.array(z.object({ id: z.string(), branch: Branch })).max(24).optional(),
+  fix: RawFix.optional(),
+  /** Whether Claude read any code for this answer (only labels the reply: "From the map" or "Looked in the code"). */
+  readCode: z.boolean().optional(),
+  /**
+   * A map of its own, suggested under the answer (never instead of it): for a different part of the app, or the whole
+   * inside of one box or area on this map (`box`, `area`). The code decides what it becomes: Go inside when the box or
+   * area can open, else the offer of a new map, or of a saved one (`existingMap`) that already covers it.
+   */
+  suggest: z
+    .object({
+      question: z.string().min(1).max(300),
+      /** A name for it, a few words, shown on its button. */
+      title: z.string().min(1).max(60).optional(),
+      box: z.string().optional(),
+      area: z.string().optional(),
+      /** Boxes on this map a new map would start from, lead on from, or go deeper into: the two maps link to each other there. */
+      near: z.array(z.string()).max(6).optional(),
+      existingMap: z.string().optional(),
+      kind: z.enum(['flow', 'journey', 'timeline']).optional(),
+    })
+    .optional(),
 });
 
 /** A repair round's changes: corrected or new items (complete, keyed by id) and ids to drop. Applied with `patchMap`. */
@@ -90,18 +99,15 @@ export const RawMapPatch = z.object({
 
 export type RawFix = z.output<typeof RawFix>;
 export type RawAnswer = z.output<typeof RawAnswer>;
-export type RawQuickAnswer = z.output<typeof RawQuickAnswer>;
 
 export const MAP_SCHEMA = toSchema(WrittenMap);
 export const MAP_PATCH_SCHEMA = toSchema(RawMapPatch);
 export const ANSWER_SCHEMA = toSchema(RawAnswer);
-export const QUICK_ANSWER_SCHEMA = toSchema(RawQuickAnswer);
 
 /** The zod schema behind each output schema, to validate output that didn't come through structured output (the channel). */
 const VALIDATORS = new Map<Record<string, unknown>, z.ZodType>([
   [MAP_SCHEMA, WrittenMap],
   [MAP_PATCH_SCHEMA, RawMapPatch],
   [ANSWER_SCHEMA, RawAnswer],
-  [QUICK_ANSWER_SCHEMA, RawQuickAnswer],
 ]);
 export const validatorFor = (schema: Record<string, unknown>): z.ZodType | null => VALIDATORS.get(schema) ?? null;

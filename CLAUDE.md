@@ -109,13 +109,44 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
 - **Symbol names** (`facts/src/facts/extract.ts`): functions inside functions are `outer.inner`, methods of an object a
   factory returns are `factory.member`; calls made in them belong to them (the checker's `within` treats `outer.inner`
   as part of `outer`, so maps citing the outer function still check).
-- **Ask** (`explainer.ts`): first Claude sees the map, the code around its citations (`citedExcerpts`, plain code) and
-  the repo's other maps, with no tools, and picks a `route`: `answer` (done, map unchanged), `code` (Claude explores the
-  repo, resuming the explainer session; only this can add to the map, via `addToMap` in `core/src/edit.ts`, or propose
-  a fix), or `elsewhere` (a different part of the app: the answer is an `offer` of a new map for their question in their own words,
-  never narrowed to one route or function, and the person chooses a new map,
-  linked back through `meta.parent`, or an answer in words, `wordsOnly`, that draws nothing). A selection on the map
-  always means `code`, never `elsewhere`. Additions that don't pass `check` are dropped, not shown as unconfirmed.
+- **Ask** (`explainer.ts`): one request per follow-up (`answerPrompt` in `prompts.ts`). Claude gets the map, what the
+  checker found, the code around its citations (`citedExcerpts`, plain code), the conversation and the repo's other
+  maps, with read-only tools, and is told to answer straight away when that is enough and to read only what is missing
+  (a timing and blind-grading test found this as fast as the old map-first try and as precise as always reading; the
+  old two steps answered vaguely from the map when they should have looked). A fresh session each time: the prompt
+  carries the conversation. The answer always comes (`concept`); anything else is an optional extra beside it, in any
+  combination: `add` (more drawn on this map, via `addToMap` in `core/src/edit.ts`, written to the same box and arrow
+  rules as the map, `DRAWING_RULES` in `prompts.ts`, with a budget of a few boxes; more detail on anything already on
+  the map is drawn here, never a new map), `ways`, `propose`, `fix`, `screens`, `notes`, and `suggest`, a map of its own
+  (a different part of the app, or the whole inside of a box or area). Code decides what of it is shown: additions that
+  don't pass `check` are dropped, not shown as unconfirmed; a suggestion naming a box or area the code finds `openable`
+  becomes Go inside (`inside`, `insideArea`; see Inside a box), one naming a box or area too small is left out, and any
+  other becomes an `offer` of a new map (or of a saved one that covers it, only while that map is still current: it
+  checks clean and no file it cites changed since its commit, uncommitted work included, `stillCurrent` in `fresh.ts`;
+  otherwise the same suggestion is offered as a new map), linked back through `meta.parent` when taken
+  up (the boxes on this map it touches, `near`, from Claude, else the selection, else the one box the answer focuses
+  on, are saved with it). Maps next to each other, not inside: any map made from another (a suggestion,
+  "make a new map of…", New map while on a map) shows "Came from" on its canvas's left edge, and a map shows every map
+  made from it on its right edge (`grown` in `insides`), named by the suggestion's `title`, at a size that reads at any
+  zoom, styled like an inside map's edge chips (`RelatedEdges` in `submap-view.tsx`); pointing at one lights the boxes it
+  starts from (`near`); a long list scrolls in place. In Codex's chat the person takes a suggestion up by asking, and
+  the map Codex then starts for that exact question is taken up as the suggestion (the server's `startMap`), so it is
+  linked the same way. An on-canvas doorway off the box was tried first: it shrank with the map and was missed. Going
+  between them slides sideways (`goBeside` in `app.tsx`, the direction passed in sessionStorage), where an inside zooms. No
+  suggestion is shown when the reply already drew on the map. Claude picks the suggestion's `kind` of map (flow, journey,
+  timeline), and the person's own words win, read by code (`kinds.ts`: a kind they name, or asking for a new map, which
+  then always gets one, even with something selected). People aren't asked to choose a kind (testers wouldn't know the
+  words): the reply says in plain words what will be drawn, and they steer it by asking. The suggestion shows as one
+  button under the reply (`SuggestLine` in `panel.tsx`), named by Claude's few-word `title` (or the question cut short):
+  Open the saved map that covers it, else + New map; Claude is told not to point to other maps in its text, since the
+  button does. Go inside is one button too, in the bubble and under a reply (`InsideCard`). Claude Code doesn't report what Claude read, so the answer
+  says (`readCode`), only to label the reply "From the map" or "Looked in the code". The page times each job from when the server
+  started it (`startedAt`, so a reload keeps counting: "Claude Code is working · 12s"), and each reply keeps how long it
+  took (`ms`), shown after that label. Answers saved before this have an
+  offer and no `concept`: they show the old card, with an answer in words (`wordsOnly`) as its other choice. An answer
+  can draw a way through what is already on the map (a role, a case, an error path): new boxes carry its `branch`, and
+  boxes and arrows already there are named in the answer's `ways`, kept on the answer and drawn only while its layer is
+  shown (`visibleMap` in `state.ts`), never written into the map.
 - **Viewer layout**: the top bar only says which map this is (switcher, New map, Stop) and, in words, whether it still
   matches the code ("✓ Every part is in the code", or "6 parts of this map don't match the code"), with proposals
   counted apart ("2 of 3 proposed changes done"). The dock along
@@ -138,7 +169,7 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   on its far bottom corner resizes it, remembered in localStorage), never
   in the panel; during the walkthrough it takes the place of the walkthrough bubble until it's closed. Drag its
   left edge to resize it (`resize.tsx`, kept in localStorage); when the map area changes width, the camera keeps its
-  middle in the middle. Claude gets the last six turns (`conversationSoFar` in `prompts.ts`) in both answer steps.
+  middle in the middle. Claude gets the last six turns (`conversationSoFar` in `prompts.ts`) with every question.
   Whatever Claude writes as prose (replies, box explanations, walkthrough stops, fix summaries) is shown as Markdown
   through `markdown.tsx`: a small subset, built as React elements, never HTML strings; links open only for http(s).
   Step boxes are `NODE_W`×`NODE_H` in `layout.ts`, which must match `.step` in `styles.css`.
@@ -146,12 +177,18 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   in-app `<a href>` clicks are taken over, so the page never reloads. A download (`download` attribute, or a `blob:`
   link, which has the page's origin too) is left to the browser, and the export's download link is never put on the
   page: taken over, it sent Export to the home page.
-- **First-time hints** (`viewer/src/hint.tsx`): testers missed the walkthrough and the Before / After switch, so a small
-  dark bubble points each out once, ever (kept in localStorage, `illuminate-hints-seen`; it counts as seen as soon as it
-  shows, and on that map stays until the control is used or the bubble closed). At most one at a time: the walkthrough's
-  comes first, on the first map (any kind) of someone who has never taken one, since it is how every map is read; the
-  first map with versions (a change or a proposal, one hint for both) points at its switch once that hint is put away
-  or the walkthrough has run (MapScreen decides the order, `hintable` on MapGraph). No tours, no other onboarding.
+- **The walkthrough starts by itself** (`startsTour` in `viewer/src/toured.ts`): testers missed it and read the map
+  alone, which is harder, and a one-time pointer to it didn't fix that. So it starts the first time a map opens in
+  this browser (on no map whose walkthrough was taken here, kept in localStorage, `illuminate-toured`), never on
+  reopening, switching maps or arriving through a box's inside. Its first stop answers the question, so the bubble
+  calls it "Overview" and numbers the stops after it from 1 (`tour.tsx`). It isn't onboarding: it is each map's own
+  reading order.
+- **First-time hints** (`viewer/src/hint.tsx`): a small dark bubble points at a control once, ever (kept in
+  localStorage, `illuminate-hints-seen`; it counts as seen as soon as it shows, and on that map stays until the
+  control is used or the bubble closed). At most one at a time: when someone leaves a walkthrough that started by
+  itself, one says the dock is where to take it again; the first map with versions (a change or a proposal, one hint
+  for both) points at its switch once that hint is put away (MapScreen decides the order, `hintable` on MapGraph). No
+  tours, no other onboarding.
 - **An empty `/illuminate`** (the skill): Claude glances at the repo (git status and log, the README, saved maps) and
   asks what to map with up to four questions for this repo (AskUserQuestion in Claude Code, a short list in Codex),
   uncommitted changes first, before calling `illuminate_map`.
@@ -185,8 +222,8 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   areas as containers, arrows routed around boxes in straight runs, each with its own spot on its box, labels on their
   arrows with room made for them, ways in first). `score.ts` measures each the way the map draws it (the same
   `linkGeometry` and `placeLabels` the map uses): arrows under a box, arrows on top of each other, hidden labels,
-  labels on boxes, crossings, long detours, and how much the map shrinks to fit a laptop's map area (1400×620); lower
-  wins, ties go to the earlier candidate. A long map (one none of the three fits on a laptop without shrinking) gets a
+  labels on boxes, crossings, long detours, and how much the map shrinks to fit a laptop's map area (1400×620), costing
+  much more past 0.6 (`READABLE`), where its words can no longer be read; lower wins, ties go to the earlier candidate. A long map (one none of the three fits on a laptop without shrinking) gets a
   fourth, `chapters` (`viewer/src/chapters.ts`): the left-to-right layout's areas wrapped onto rows like lines of text,
   breaking only between areas, each row laid out by ELK on its own; the arrows between rows are routed there in
   straight runs around boxes and area titles, each with its own spot and lane (`routeAround`). It is scored like the
@@ -221,7 +258,7 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   (kept off boxes and other labels where it fits) that shows its words when pointed at or when the arrow is selected. A missing connection's label is placed first and never becomes a dot; area titles
   are avoided when possible. Arrows sit under boxes (`zIndexMode="manual"`: areas 0, arrows 1, boxes 3), so a line
   can pass under a box but never across its words.
-- **Layers** (viewer): what each answer added (`answer.added`) can be hidden. The layout puts the original map down
+- **Layers** (viewer): what each answer added (`answer.added`, and the ways it drew, `answer.ways`) can be hidden. The layout puts the original map down
   first and fits additions around it (rows below in existing areas, new areas to the right), so known boxes never move.
   On a routed layout the arrows it had keep their routes (moved down with their areas when both ends moved alike;
   otherwise drawn as curves), and the new arrows are curves.
@@ -249,7 +286,7 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   has a question box. Between turns the bridge queues a ticket in that chat. Codex claims it with
   `illuminate_next`, submits its work, and the checked answer appears on the map. Pairing later updates open
   pages over their WebSockets, keeping their URLs and running jobs. Opening or making a map from another chat on the same connection directs future page questions there.
-  Chat questions work with or without pairing. A chat is paired only if its Codex is 0.149.0 or later (`QUEUE_SINCE`, read from the version Codex gives when it connects: an older chat leaves a queued turn waiting forever) and a CLI with `codex queue` is found (the Codex that started illuminate, found through its parent processes, else PATH's, else the ChatGPT app's on macOS). Without pairing, the page directs the person to the chat, and says why when they can change it (`whyChat`: their Codex is too old, or none new enough was found); a new-map offer there is asked for in the chat too, since nothing would pick up work started on the page. `illuminate_ask` uses the map URL or the most
+  Chat questions work with or without pairing. A chat is paired only if its Codex is 0.149.0 or later (`QUEUE_SINCE`, read from the version Codex gives when it connects: an older chat leaves a queued turn waiting forever) and a CLI with `codex queue` is found (the Codex that started illuminate, found through its parent processes, else PATH's, else the ChatGPT app's on macOS; on Windows, each from `where.exe codex`, and since Node runs no `.cmd`, npm's `codex.cmd` as the `codex.js` it starts, through Node: `windowsCommand`). Without pairing, the page directs the person to the chat, and says why when they can change it (`whyChat`: their Codex is too old, or none new enough was found); a new-map offer there is asked for in the chat too, since nothing would pick up work started on the page. `illuminate_ask` uses the map URL or the most
   recently used map, including the selection or walkthrough step reported by the page. `chatReply` returns the
   checked answer and cited lines for Codex to post there. Fix approvals stay on the page.
   Codex has no background listening call. Tool waits return within 40 s, and requests over 28k characters
@@ -282,7 +319,9 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   told to draw the unchanged steps the change plugs into, so the change reads against something.
   A changed box may carry `before` and `after` (a few words each, written by Claude): the Before and After views show
   them in place of its code line, and its bubble shows both, so the two views read differently even when nothing was
-  added or removed; they are shown only on a box the checker marks changed. A box that names no function is new when
+  added or removed; they are shown only on a box the checker marks changed. When a changed box does something different enough that its
+  name would be wrong for the old code, Claude may also give `nameBefore`, its name then, which the Before view (page
+  and export) shows as its title; most boxes leave it out. A box that names no function is new when
   none of its cited lines were there and none of the new ones is inside a function the commit had (`inOldCode`), so
   new code in an old file is "added", not "changed". `since` is pinned to where the work started (`forkPoint`: the
   commit itself when it comes before HEAD, where this branch left it for another branch, so "main" works for a pull
@@ -307,7 +346,30 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   carries none. Drawing only, the checker ignores it. Each way gets one of five colours (`journey.css`) and the key
   says "Shared" for the rest ("Main path" on a journey). A journey also places its branches (`layoutBranches`); every
   other layout leaves positions alone and only names them for the key. A proposed box on a way keeps its dashed look
-  and badge, in that way's colour, so options can be told apart.
+  and badge, in that way's colour, so options can be told apart. Each way in the key is a switch: one switched off
+  stays as a shadow (ghost `off` in `views.ts`, so nothing moves), and the export leaves it out the same way.
+- **Inside a box** (`core/src/inside.ts`, `insideSection` in `prompts.ts`, `POST /api/maps/<id>/inside`,
+  `viewer/src/submap.ts`, `submap-view.tsx`): a box, or a whole area, can open into a map of its own inside. An area's
+  title is a button that selects it (`areas` in the selection, a chip in the question box); it opens when its boxes
+  (two or more) reach enough together (`openableAreas`), is saved with `meta.parent.area`, and its edge arrows are the
+  ones that cross its border. The inside map's question is the one they typed, if they asked in words, else written
+  from the box. Clicking "Draw what's inside" is the person's call; what the map looks like is Claude's (the kind
+  picked when it was offered goes to the maker, `kindSection`; from the button, the maker decides). Once drawn, an
+  inside is reused whatever is asked: questions go on the inside map itself. Which boxes can is code,
+  never a model (`openable`): the box's function (its `symbol`, or the one around its first cited line) followed a
+  couple of calls deep through the call facts, counting functions of 5+ lines not already on the map; 3 or more, or a
+  function of 40+ lines itself, and it opens. Measured on the saved maps, that is about 6 boxes in 10 of an overview
+  map, so a box that can open says so only in its bubble ("Draw what's inside", about a minute); the person clicks,
+  never the model. The server makes it like any map, with a question written from the box (`insideQuestion`) and a
+  section saying where it starts and ends on the outer map, its code, and what it calls; it is saved with
+  `meta.parent.box` (no format change), and each map's payload says which boxes open, which insides are drawn and
+  which are being drawn (`insides`, also sent as an `insides` event). A drawn one shows "⤵ Map inside" on its box and
+  a preview in its bubble; Go inside (or a double-click) grows the box's outline to fill the canvas while the map
+  zooms in, and the inside map shows the outer map's arrows into and out of the box faintly at its edges, beside
+  where it starts and ends (its leftmost and rightmost boxes, so a journey's main path or a timeline's lane), with a
+  breadcrumb back. Esc (with nothing else open), the breadcrumb, an edge chip or the browser's back button goes out:
+  the canvas shrinks back into the box. Going out steps back through history when we came in, so back and forward
+  don't loop. Reduced motion cuts instead. In an agent's chat (Codex unpaired) the bubble says to ask there instead.
 - **Timelines** (`TIMELINE_RULES` in `prompts.ts`, `view: 'timeline'` in the format, `layoutLanes` in
   `viewer/src/layout.ts`): Claude's call, like a journey, for parties that take turns where the order between them is
   the point (a handshake, a login through an outside service, a payment and its webhook, a swap across chains). Each
@@ -341,11 +403,13 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   it doesn't list shows plain). With the code open the bubble starts bigger (600px, CSS `:has`). `codeOf` builds it
   on request (`GET /api/maps/<id>/code?item=`), locating lines with the checker's own `checkEvidence`, and
   `when=before` reads the commit a map of a change is compared with. Citation chips open the code at their line (and close it again; there's no separate show/hide link). An answer
-  adds to the map only when seeing it drawn helps answer the question; Claude decides (there is no expand button). And each
+  adds to the map only when seeing it drawn helps answer the question; Claude decides (going deeper into one box as a
+  whole is Go inside, see Inside a box). And each
   block links to the person's editor (`vscode://file/…:line`; the choice is kept in localStorage), so illuminate
   never has to be an editor. An answer may carry `notes` (a citation plus a sentence about that line, `RawNote` in
   `schemas.ts`): `checkNotes` keeps the ones whose line is found when the answer comes in, and `codeForNotes` checks
-  them again each time they are shown under the reply. Nothing about code is stored except those notes.
+  them again each time they are shown under the reply, folded away behind "Show the N lines in the code" until
+  opened (`AnswerCode` in `code.tsx`): open at once, a few notes each opening a whole function buried a short reply. Nothing about code is stored except those notes.
 - **Updates** (`server/src/updates.ts`): the release build stamps the version in (`__ILLUMINATE_VERSION__`); a checkout
   has none and never checks. Otherwise illuminate asks npm for its version tags at most once a day (the newer of `latest` and the agent's own `releaseTag`) (cached in
   `~/.cache/illuminate/`, off with `ILLUMINATE_NO_UPDATE_CHECK` or in CI) and says a newer one at most once a day: the

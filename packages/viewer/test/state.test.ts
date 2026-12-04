@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { check, parseMap } from '@illuminate/core';
-import { addedIds, currentView, initialState, layersOf, reducer, stopView, visibleMap, type State } from '../src/state';
+import { addedIds, currentView, emptySel, initialState, layersOf, reducer, selSize, stopView, toSelection, visibleMap, type State } from '../src/state';
 import type { Answer, FixProposal } from '../src/types';
 
 const APP = fileURLToPath(new URL('../../core/test/fixtures/care-app', import.meta.url));
@@ -38,6 +38,11 @@ describe('reducer', () => {
     expect(s.job).toBeNull();
   });
 
+  it('times a job from when the server started it', () => {
+    const s = reducer(initialState('patient-converts'), { type: 'event', event: { type: 'job', mapId: 'patient-converts', job: 'ask', status: 'started', question: 'q', at: 1000 } });
+    expect(s.job?.startedAt).toBe(1000);
+  });
+
   it('ignores events for other maps', () => {
     const s = ready();
     expect(reducer(s, { type: 'event', event: { type: 'progress', mapId: 'other', job: 'ask', kind: 'read', text: 'x' } })).toBe(s);
@@ -46,9 +51,18 @@ describe('reducer', () => {
   it('selects one thing, or several with shift', () => {
     let s = reducer(ready(), { type: 'select', kind: 'nodes', id: 's1', additive: false });
     s = reducer(s, { type: 'select', kind: 'edges', id: 'e12', additive: true });
-    expect(s.selection).toEqual({ nodes: ['s1'], edges: ['e12'], absences: [] });
+    expect(s.selection).toEqual({ nodes: ['s1'], edges: ['e12'], absences: [], areas: [] });
     s = reducer(s, { type: 'select', kind: 'absences', id: 'miss', additive: false });
-    expect(s.selection).toEqual({ nodes: [], edges: [], absences: ['miss'] });
+    expect(s.selection).toEqual({ nodes: [], edges: [], absences: ['miss'], areas: [] });
+  });
+
+  it('selects a whole area, and sends it with a question only when there is one', () => {
+    const area = ready().map!.areas[0]!.id;
+    const s = reducer(ready(), { type: 'select', kind: 'areas', id: area, additive: false });
+    expect(s.selection).toEqual({ nodes: [], edges: [], absences: [], areas: [area] });
+    expect(selSize(s.selection)).toBe(1);
+    expect(toSelection(s.selection)).toEqual({ nodes: [], edges: [], absences: [], areas: [area] });
+    expect(toSelection(emptySel())).toEqual({ nodes: [], edges: [], absences: [] });
   });
 
   it('walks the tour: each stop lights up what it is about, and back/forward retraces it', () => {
@@ -138,7 +152,7 @@ describe('reducer', () => {
       edges: [...map.edges, { ...map.edges[0]!, id: 'e9', from: 's4', to: 'n9' }],
     };
     let s = reducer(initialState('patient-converts'), { type: 'loaded', payload: { meta, map: grown, report, job: null, failure: null, answers: [answer({ id: 'a1', question: 'Where?', added: ['n9', 'e9', 'gone'] }), answer({ id: 'a2' })] } });
-    expect(layersOf(s)).toEqual([{ answerId: 'a1', question: 'Where?', ids: ['n9', 'e9'], visible: true }]); // only what's still on the map
+    expect(layersOf(s)).toEqual([{ answerId: 'a1', question: 'Where?', ids: ['n9', 'e9'], ways: [], visible: true }]); // only what's still on the map
     expect(addedIds(s)).toEqual(['n9', 'e9']);
     expect(visibleMap(s)).toBe(s.map);
 
@@ -151,6 +165,29 @@ describe('reducer', () => {
 
     s = reducer(s, { type: 'allLayers', visible: true });
     expect(visibleMap(s)!.nodes).toHaveLength(map.nodes.length + 1);
+  });
+
+  it('draws the ways an answer marked on boxes already there only while its layer is shown', () => {
+    const marked = answer({ id: 'a1', ways: [{ id: 'j1', branch: 'Nightly' }, { id: 'ej', branch: 'Nightly' }, { id: 'gone', branch: 'Nightly' }] });
+    let s = reducer(initialState('patient-converts'), { type: 'loaded', payload: { meta, map, report, job: null, failure: null, answers: [marked] } });
+    expect(layersOf(s)).toEqual([{ answerId: 'a1', question: 'q', ids: [], ways: [{ id: 'j1', branch: 'Nightly' }, { id: 'ej', branch: 'Nightly' }], visible: true }]);
+    expect(visibleMap(s)!.nodes.find((n) => n.id === 'j1')!.branch).toBe('Nightly');
+    expect(visibleMap(s)!.edges.find((e) => e.id === 'ej')!.branch).toBe('Nightly');
+    expect(s.map!.nodes.find((n) => n.id === 'j1')!.branch).toBeUndefined(); // the map itself is as it was
+    expect(addedIds(s)).toEqual([]);
+
+    s = reducer(s, { type: 'layer', answerId: 'a1', visible: false });
+    expect(visibleMap(s)).toBe(s.map);
+  });
+
+  it('keeps which boxes open into a map of their inside, as the server says', () => {
+    const insides = { open: { s3: { reach: 4, functions: [], lines: 10 } }, made: {}, making: { s3: 'inside-s3' } };
+    let s = reducer(initialState('patient-converts'), { type: 'loaded', payload: { meta, map, report, job: null, failure: null, answers: [], insides } });
+    expect(s.insides).toEqual(insides);
+    const drawn = { ...insides, made: { s3: 'inside-s3' }, making: {} };
+    s = reducer(s, { type: 'event', event: { type: 'insides', mapId: 'patient-converts', insides: drawn } });
+    expect(s.insides).toEqual(drawn);
+    expect(reducer(s, { type: 'event', event: { type: 'insides', mapId: 'other', insides } }).insides).toEqual(drawn);
   });
 
   it('tracks a fix from proposal to applied, and focuses the new connection', () => {
