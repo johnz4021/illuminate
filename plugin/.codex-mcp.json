@@ -2,7 +2,7 @@
   "mcpServers": {
     "illuminate": {
       "command": "npx",
-      "args": ["-y", "@johnz4021/illuminate@0.5.23", "channel", "--via", "plugin"]
+      "args": ["-y", "@johnz4021/illuminate@0.5.24", "channel", "--via", "plugin"]
     }
   }
 }
