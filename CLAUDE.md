@@ -196,6 +196,12 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
 - **Arrow label words** (the `label` rule in `MAP_RULES`): an arrow reads as a sentence, "<from box> <label> <to box>",
   so a label says who does the next step when it isn't the box the arrow leaves ("then Alice claims", not "claims with
   secret" after a box about Bob).
+- **An arrow is a handoff, not an order** (`DRAWING_RULES`, and `then` in `EVIDENCE_RULES`): an arrow means the box it
+  leaves hands its result to the next, or starts it; running after it is not an arrow. Steps run from a list (or called
+  in a row) are drawn from what each works from, so two that each read only the input sit side by side and both feed
+  what uses them. A tester's search API (tags and a small model, both read the request, both feed ranking) was drawn
+  as tags → model → ranking, and passed the check: a `then` arrow is confirmed by its cited line alone. On a stand-in
+  repo run from a stage list, 3 of 3 maps chained them before this rule, 0 of 5 after.
 - **Every way in, and wrappers** (`MAP_RULES`): when what they ask about can happen more than one way, Claude draws each
   way to where they meet. A wrapper gets no box of its own: it folds into the box it serves (like any step that hands
   on), and when it fills in or changes what it passes (the owner, a mode), that box's explanation says so and cites
