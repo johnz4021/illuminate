@@ -330,6 +330,11 @@ body.resizing-bubble { cursor: nwse-resize; user-select: none; }
 .tick { color: var(--ok); font-weight: 700; font-family: var(--font); }
 .qmark { color: var(--muted); font-weight: 700; font-family: var(--font); }
 .basis { display: grid; gap: 7px; }
+/* Each cited line, its code opening right under it when clicked. */
+.cites { display: grid; gap: 6px; justify-items: start; }
+.cite-row { display: grid; gap: 6px; justify-items: start; min-width: 0; max-width: 100%; }
+.cite-row.cite-open { justify-items: stretch; width: 100%; }
+.cite-row.cite-open > .chip { justify-self: start; }
 .progress { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; font-size: 13px; }
 .progress li { display: grid; grid-template-columns: 16px 1fr; gap: 6px; overflow-wrap: anywhere; }
 .progress .ic { color: var(--ok); font-weight: 700; }

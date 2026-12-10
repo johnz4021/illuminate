@@ -36,7 +36,7 @@ function useCode(load: () => Promise<Loaded>, deps: readonly unknown[]): Loaded 
 
 const at = (file: string, line: number) => `${file}:${line}`;
 
-function Block({ block, root, editor, before }: { block: CodeBlock; root: string; editor: EditorId; before: boolean }) {
+function Block({ block, root, editor, before, bare }: { block: CodeBlock; root: string; editor: EditorId; before: boolean; bare: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
   // Start with the first cited line in view.
   useEffect(() => {
@@ -55,7 +55,7 @@ function Block({ block, root, editor, before }: { block: CodeBlock; root: string
       <figcaption className="code-cap">
         <span className="code-where">
           {block.name && <strong className="code-name">{block.name}</strong>}
-          <span className="code-file">{block.file}{!block.whole && `:${block.start}`}</span>
+          {!bare && <span className="code-file">{block.file}{!block.whole && `:${block.start}`}</span>}
         </span>
         {!before && <a className="code-open" href={editorUrl(editor, root, block.file, open)} title={`Open ${block.file} at line ${open} in ${editorName}`}>Open in {editorName}</a>}
       </figcaption>
@@ -77,7 +77,7 @@ function Block({ block, root, editor, before }: { block: CodeBlock; root: string
   );
 }
 
-function Blocks({ view, jump, before = false, what }: { view: CodeView & { root: string }; jump?: { at: string; n: number } | null; before?: boolean; what: string }) {
+function Blocks({ view, jump, before = false, what, bare = false }: { view: CodeView & { root: string }; jump?: { at: string; n: number } | null; before?: boolean; what: string; bare?: boolean }) {
   const [editor, setEditor] = useEditor();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -91,7 +91,7 @@ function Blocks({ view, jump, before = false, what }: { view: CodeView & { root:
   }, [jump?.at, jump?.n, view]);
   return (
     <div className="code-view" ref={box}>
-      {view.blocks.map((b) => <Block key={`${b.file}:${b.start}`} block={b} root={view.root} editor={editor} before={before} />)}
+      {view.blocks.map((b) => <Block key={`${b.file}:${b.start}`} block={b} root={view.root} editor={editor} before={before} bare={bare} />)}
       {view.missing > 0 && (
         <p className="warn small code-missing">
           {view.missing === 1 ? `1 ${what} isn’t` : `${view.missing} ${what}s aren’t`} in {before ? 'that version of the code' : 'the code any more'}, so {view.missing === 1 ? 'it isn’t' : 'they aren’t'} shown.
@@ -113,7 +113,7 @@ function Blocks({ view, jump, before = false, what }: { view: CodeView & { root:
  * The code behind the selected box or arrow. `change` is how it differs on a map of a change: a changed one can be
  * read as it was, and a removed one only as it was. `jump` scrolls to a cited line (a click on its chip).
  */
-export function ItemCode({ mapId, itemId, change, since, stamp, jump }: { mapId: string; itemId: string; change: 'added' | 'changed' | 'removed' | null; since: string; stamp: unknown; jump: { at: string; n: number } | null }) {
+export function ItemCode({ mapId, itemId, change, since, stamp, jump, cite }: { mapId: string; itemId: string; change: 'added' | 'changed' | 'removed' | null; since: string; stamp: unknown; jump: { at: string; n: number } | null; cite?: { file: string; line: number } }) {
   const [when, setWhen] = useState<'now' | 'before'>(change === 'removed' ? 'before' : 'now');
   const view = useCode(() => api.code(mapId, itemId, when), [mapId, itemId, when, stamp]);
   const toggle = change === 'changed' && (
@@ -124,7 +124,18 @@ export function ItemCode({ mapId, itemId, change, since, stamp, jump }: { mapId:
   );
   if (view === undefined) return toggle || null;
   if (!view || (!view.blocks.length && !view.missing)) return toggle ? <>{toggle}<p className="muted small">No code to show for that version.</p></> : null;
-  return <>{toggle}<Blocks view={view} jump={jump} before={when === 'before'} what="cited line" /></>;
+  // Opened from one cited line: only the code that line is in (its chip above already names the file). As it was, its
+  // line number may differ, so then any block from its file.
+  const mine = cite ? onlyFor(view, cite) : view;
+  return <>{toggle}<Blocks view={mine} jump={jump} before={when === 'before'} what="cited line" bare={!!cite} /></>;
+}
+
+/** The block a cited line is in, or else the blocks from its file, or else everything. */
+function onlyFor<V extends CodeView>(view: V, cite: { file: string; line: number }): V {
+  const inFile = view.blocks.filter((b) => b.file === cite.file);
+  const holding = inFile.filter((b) => cite.line >= b.start && cite.line < b.start + b.lines.length);
+  const blocks = holding.length ? holding : inFile.length ? inFile : view.blocks;
+  return { ...view, blocks, missing: blocks.length ? 0 : view.missing };
 }
 
 /**
@@ -146,8 +157,6 @@ export function AnswerCode({ mapId, answerId, count, stamp }: { mapId: string; a
   );
 }
 
-/** Whether code is shown under a selected box: off until the person opens it, which keeps the bubble small (remembered). */
-export const useCodeShown = () => useShown('illuminate-code');
 /** Whether a changed box's line-by-line diff is shown in its bubble: off until opened, like the code (remembered). */
 export const useDiffShown = () => useShown('illuminate-diff');
 
