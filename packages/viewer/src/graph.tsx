@@ -28,6 +28,7 @@ import { planGhost, planLabel, type Plan } from './plan';
 import { compares, marksIn, plansOf, type Change, type Ghost, type Proposed, type Version, type When } from './views';
 import { Hint, useHint } from './hint';
 import type { CheckReport, CodeMap, FixProposal, ScreenShow } from './types';
+import type { Splits } from './layout';
 
 const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
 
@@ -65,6 +66,10 @@ type StepData = {
   onOpen?: () => void;
   /** Pointing at the box lights what it's connected to (see `pointAt`). */
   onHover?: (on: boolean) => void;
+  /** Drawn as a frame around its kinds (an answer's `split`): its name on top, its kinds inside, its own arrows on its sides. */
+  frame?: { w: number; h: number };
+  /** A kind inside a frame: shorter, just its name and code line. */
+  compact?: boolean;
 };
 /** What a proposal is called on the map, by kind, while it is pending and once the code shows it done. */
 const PROPOSAL: Record<Proposed['kind'], { pending: string; done: string; mark: string; title: string }> = {
@@ -137,7 +142,12 @@ const branchClass = (b: Branch | null | undefined) => b && `branch branch-${b.co
  * The key to a map's ways through: what they share (a journey's main path), and each way in its colour. Each way is a
  * switch: one switched off stays on the map as a shadow, so nothing moves.
  */
-function BranchKey({ branches, journey, off, onToggle }: { branches: readonly Branch[]; journey: boolean; off: readonly string[]; onToggle: (name: string) => void }) {
+/**
+ * The ways through, named in their colours. Clicking one shows it alone (the others go faint, what they share stays) and
+ * clicking it again shows them all; pointing at one lights its path. Switching ways off one by one was the first design,
+ * for comparing a plan's options, but mostly people want to see one path, which meant clicking every other one.
+ */
+function BranchKey({ branches, journey, focus, onFocus, onPoint }: { branches: readonly Branch[]; journey: boolean; focus: string | null; onFocus: (name: string) => void; onPoint: (name: string, on: boolean) => void }) {
   return (
     <div className="change-key branch-key">
       <span className="change-key-title">Ways through</span>
@@ -145,9 +155,17 @@ function BranchKey({ branches, journey, off, onToggle }: { branches: readonly Br
         ? <span className="key-item" title="What most people do, start to finish"><i className="key-swatch" />Main path</span>
         : <span className="key-item" title="On every way through"><i className="key-swatch" />Shared</span>}
       {branches.map((b) => {
-        const shown = !off.includes(b.name);
+        const alone = focus === b.name;
         return (
-          <button key={b.name} className={cls('key-item', 'key-way', !shown && 'key-off')} aria-pressed={shown} title={shown ? `Hide "${b.name}" (it stays as a shadow)` : `Show "${b.name}" again`} onClick={() => onToggle(b.name)}>
+          <button
+            key={b.name}
+            className={cls('key-item', 'key-way', alone && 'key-focus', !!focus && !alone && 'key-off')}
+            aria-pressed={alone}
+            title={alone ? 'Show every way again' : `Show only "${b.name}"`}
+            onClick={() => onFocus(b.name)}
+            onMouseEnter={() => onPoint(b.name, true)}
+            onMouseLeave={() => onPoint(b.name, false)}
+          >
             <i className={cls('key-swatch', branchClass(b))} />{b.name}
           </button>
         );
@@ -238,10 +256,29 @@ function Handles() {
 
 function StepNode({ data }: NodeProps<StepNodeT>) {
   if (data.journey) return <JourneyNode data={data} />;
+  if (data.frame) {
+    // A box shown as its kinds: a frame with its name on top, its kinds (boxes of their own) inside. Its arrows attach
+    // to the frame's sides, so they are drawn once whatever kind runs.
+    return (
+      <div
+        className={cls('step-frame', 'nopan', branchClass(data.branch), data.selected && 'selected', data.hl && 'hl', data.dim && 'dim')}
+        style={{ width: data.frame.w, height: data.frame.h }}
+        onClick={(e) => {
+          e.stopPropagation();
+          data.onClick(e.shiftKey || e.metaKey);
+        }}
+        onMouseEnter={() => data.onHover?.(true)}
+        onMouseLeave={() => data.onHover?.(false)}
+      >
+        <Handles />
+        <div className="frame-title" title={data.name}>{data.name}<span className="frame-sub"> · one of these</span></div>
+      </div>
+    );
+  }
   return (
     // `nopan`: pressing on a step must not start a canvas pan, or the pan can swallow the click.
     <div
-      className={cls('step', 'nopan', `kind-${data.kind}`, !data.confirmed && 'unconfirmed', proposalClass(data.proposal), changeClass(data.change), data.quiet && 'quiet', data.ghost && 'ghost', branchClass(data.branch), data.selected && 'selected', data.hl && 'hl', data.dim && 'dim')}
+      className={cls('step', 'nopan', `kind-${data.kind}`, data.compact && 'compact', !data.confirmed && 'unconfirmed', proposalClass(data.proposal), changeClass(data.change), data.quiet && 'quiet', data.ghost && 'ghost', branchClass(data.branch), data.selected && 'selected', data.hl && 'hl', data.dim && 'dim')}
       onClick={(e) => {
         e.stopPropagation();
         data.onClick(e.shiftKey || e.metaKey);
@@ -256,7 +293,7 @@ function StepNode({ data }: NodeProps<StepNodeT>) {
     >
       <Handles />
       {/* Plain steps need no label; the other kinds say what they are. */}
-      {(KIND[data.kind] || data.fresh || data.screen || data.proposal || data.change || data.ghost || data.inside) && (
+      {!data.compact && (KIND[data.kind] || data.fresh || data.screen || data.proposal || data.change || data.ghost || data.inside) && (
         <div className="step-head">
           {data.ghost && <span className="badge-ghost" title={GHOST[data.ghost].title}>{GHOST[data.ghost].label}</span>}
           {data.proposal && <span className="badge-proposal">{data.proposal.quiet && data.proposal.state === 'pending' ? QUIET[data.proposal.kind] : PROPOSAL[data.proposal.kind][data.proposal.state]}</span>}
@@ -408,6 +445,8 @@ export type GraphProps = {
   fresh: string[];
   /** What answers added: laid out around the original map so its boxes don't move. */
   added: readonly string[];
+  /** Boxes shown as their kinds, in their place (state.ts `splitsOf`). */
+  splits?: Splits | null;
   ghost: FixProposal | null;
   /** The walkthrough is running: keep what it lights up clear of its bubble, bottom left. */
   touring: boolean;
@@ -456,16 +495,20 @@ export function MapGraph(p: GraphProps) {
     () => (p.map.view === 'journey' ? p.map.nodes.filter((n) => n.kind !== 'action' && n.kind !== 'choice' && p.report?.screens?.[n.id]?.status === 'confirmed').map((n) => n.id) : []),
     [p.map, p.report],
   );
-  const key = layoutKey(p.map, extra, p.added, pictured);
+  const key = layoutKey(p.map, extra, p.added, pictured, p.splits ?? null);
   const [layout, setLayout] = useState<{ key: string; layout: Layout } | null>(null);
   const rf = useReactFlow();
   const [placed, setPlaced] = useState<{ key: string; at: Record<string, LabelPlace> }>({ key: '', at: {} });
   // On a map of a change: both versions at once, or only the code as it was, or only the code as it is now. Boxes keep
   // their places in all three, so flipping between Before and After shows what moved in and out.
   const [when, setWhen] = useState<When>('both');
-  // Ways through switched off in the key: drawn as shadows (views.ts), and the export draws the same.
-  const [off, setOff] = useState<string[]>([]);
-  const toggleWay = (name: string) => setOff((o) => (o.includes(name) ? o.filter((x) => x !== name) : [...o, name]));
+  // The way through focused in the key (BranchKey): shown alone, the other ways drawn as shadows (views.ts), and the
+  // export draws the same. A way that is no longer on the map (its answer hidden) focuses nothing.
+  const [focusPick, setFocusWay] = useState<string | null>(null);
+  const allWays = layout?.layout.branches ?? [];
+  const focusWay = focusPick && allWays.includes(focusPick) ? focusPick : null;
+  const off = useMemo(() => (focusWay ? allWays.filter((n) => n !== focusWay) : []), [focusWay, allWays.join('\u0000')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusOn = (name: string) => setFocusWay((f) => (f === name ? null : name));
   const comparing = compares(p.report);
   // On a map with a proposal: the code now, with the change (or one of its options), or both at once (`plan.ts`).
   const [planPick, setPlan] = useState<Plan>('both');
@@ -498,7 +541,7 @@ export function MapGraph(p: GraphProps) {
   useEffect(() => {
     let live = true;
     // A layout that fails keeps the last one on screen and says why in the console, rather than failing silently.
-    void layoutMap(p.map, extra, new Set(p.added), new Set(pictured)).then(
+    void layoutMap(p.map, extra, new Set(p.added), new Set(pictured), p.splits ?? null).then(
       (l) => live && setLayout({ key, layout: l }),
       (err: unknown) => console.error('illuminate: the map could not be laid out', err),
     );
@@ -533,6 +576,21 @@ export function MapGraph(p: GraphProps) {
       const els = [
         ...nodes.flatMap((n) => [...document.querySelectorAll(`.react-flow__node[data-id="${CSS.escape(n)}"] .step`)]),
         ...edges.flatMap((e) => [...document.querySelectorAll(`.react-flow__edge[data-id="${CSS.escape(`e:${e}`)}"], .link-label[data-id="${CSS.escape(`e:${e}`)}"]`)]),
+      ];
+      for (const el of els) el.classList.add('pointed');
+      pointedEls.current = els;
+    }, on ? 150 : 80);
+  };
+  // Pointing at a way in the key lights its whole path: every box and arrow on it.
+  const pointWay = (name: string, on: boolean) => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => {
+      for (const el of pointedEls.current) el.classList.remove('pointed');
+      pointedEls.current = [];
+      if (!on) return;
+      const els = [
+        ...p.map.nodes.filter((n) => n.branch === name).flatMap((n) => [...document.querySelectorAll(`.react-flow__node[data-id="${CSS.escape(n.id)}"] .step`)]),
+        ...p.map.edges.filter((e) => e.branch === name).flatMap((e) => [...document.querySelectorAll(`.react-flow__edge[data-id="${CSS.escape(`e:${e.id}`)}"], .link-label[data-id="${CSS.escape(`e:${e.id}`)}"]`)]),
       ];
       for (const el of els) el.classList.add('pointed');
       pointedEls.current = els;
@@ -653,9 +711,12 @@ export function MapGraph(p: GraphProps) {
           onClick: (additive) => p.onSelect('nodes', n.id, additive),
           onHover: (on) => pointAt('node', n.id, on),
           ...(p.insides?.get(n.id) === 'made' ? { inside: 'made' as const, onOpen: () => p.onOpen?.(n.id) } : p.insides?.get(n.id) === 'making' ? { inside: 'making' as const } : {}),
+          ...(p.splits?.into[n.id] && { frame: { w: box.w, h: box.h } }),
+          ...(Object.values(p.splits?.into ?? {}).some((into) => into.includes(n.id)) && { compact: true }),
         },
         draggable: false,
-        zIndex: 3,
+        // A frame sits under the kinds drawn inside it.
+        zIndex: p.splits?.into[n.id] ? 2 : 3,
       }];
     });
     return [...areaNodes, ...stepNodes];
@@ -926,7 +987,7 @@ export function MapGraph(p: GraphProps) {
           <div className="map-keys">
             {p.report?.since?.commit && <ChangeKey commit={p.report.since.commit.slice(0, 7)} when={view} onWhen={(w) => { versionHintDone(); setWhen(w); }} hint={versionHint && <Hint place="down" text="See the code before or after the change." onClose={versionHintDone} />} />}
             {planIn.length > 0 && <PlanKey views={planIn} plan={plan} onPlan={(v) => { versionHintDone(); setPlan(v); }} shown={planShown} hint={versionHint && !p.report?.since?.commit && <Hint place="down" text="See the code now, or with the change made." onClose={versionHintDone} />} />}
-            {keyed.length > 0 && <BranchKey branches={keyed} journey={p.map.view === 'journey'} off={off} onToggle={toggleWay} />}
+            {keyed.length > 0 && <BranchKey branches={keyed} journey={p.map.view === 'journey'} focus={focusWay} onFocus={focusOn} onPoint={pointWay} />}
           </div>
         </Panel>
       )}

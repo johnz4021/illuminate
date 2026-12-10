@@ -21,7 +21,8 @@ import { Panel } from './panel';
 import { PanelResizer, usePanelWidth } from './resize';
 import { TourBubble } from './tour';
 import { askAboutStep } from './step';
-import { addedIds, currentView, initialState, reducer, selSize, visibleMap, type Sel } from './state';
+import { addedIds, currentView, initialState, layersOf, reducer, selSize, splitsOf, visibleMap, type Sel } from './state';
+import { KindsCard, kindsQuestion, type KindsShown } from './variants';
 import { arrivalAt, goInto, goOut, leftMap, noArrival, settle, type SubLink } from './submap';
 import { EdgeContext, InsideCard, RelatedEdges, sideRoom } from './submap-view';
 import type { CodeMap } from './types';
@@ -318,7 +319,27 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
   // The version of the map on show (Before / After, a proposal's), for the Export menu to offer first.
   const [version, setVersion] = useState<Version | null>(null);
   const added = addedIds(s);
+  const splits = splitsOf(s);
   const view = currentView(s);
+  const shownKinds = useMemo(() => {
+    const visible = new Set(layersOf(s).filter((l) => l.visible).map((l) => l.answerId));
+    const out = new Map<string, KindsShown & { answerId: string }>();
+    for (const a of s.answers) {
+      if (!a.kindsOf) continue;
+      const at = { answerId: a.id, on: visible.has(a.id), drew: !!(a.added.length || a.ways?.length) };
+      out.set(a.kindsOf, at);
+    }
+    return out;
+  }, [s]);
+  // Show or hide what was drawn; else ask for its kinds (`again`: ask even though something was drawn).
+  const onKinds = useCallback((id: string, again = false) => {
+    const showing = shownKinds.get(id);
+    if (showing?.drew && !again) return dispatch({ type: 'layer', answerId: showing.answerId, visible: !showing.on });
+    // Asking again puts away what was drawn before, so the two don't pile up.
+    if (showing?.drew && showing.on) dispatch({ type: 'layer', answerId: showing.answerId, visible: false });
+    const name = s.map?.nodes.find((n) => n.id === id)?.name ?? id;
+    api.ask(mapId, kindsQuestion(name), { nodes: [id] }, 'kinds').catch((e: Error) => dispatch({ type: 'error', message: e.message }));
+  }, [shownKinds, s.map, mapId]);
   const touring = !!s.map && s.tour !== null;
   // The panel shows only when it has something to say: an answer, Claude's progress or an error (before the map
   // exists, it says how making it is going). What's selected is a bubble on the map instead (bubble.tsx), so picking a
@@ -367,7 +388,7 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
           <MapSwitcher mapId={mapId} question={s.map?.question ?? s.job?.question ?? ''} making={s.job?.kind === 'make'} />
         </div>
         <MapStatus report={s.report} />
-        {drawn && <ExportMenu mapId={mapId} map={drawn} report={s.report} added={added} version={version} />}
+        {drawn && <ExportMenu mapId={mapId} map={drawn} report={s.report} added={added} version={version} splits={splits} />}
         <a className="pill-btn" href={pageUrl()} title="Ask a new question and make a map for it">New map</a>
         <StopButton busy={!!s.job} agentName={s.agent.name} onStopped={onStopped} onError={(message) => dispatch({ type: 'error', message })} />
         <span className={s.connected ? 'live on' : 'live'} title={s.connected ? 'Connected to illuminate' : 'Reconnecting to illuminate…'} />
@@ -376,13 +397,19 @@ function MapScreen({ mapId, onStopped }: { mapId: string; onStopped: () => void 
         <div className={sliding ? `canvas slide-out-${sliding}` : slid === 'back' || slid === 'on' ? `canvas slide-in-${slid}` : 'canvas'}>
           {s.map && drawn ? (
             <>
-              <MapGraph map={drawn} report={s.report} selection={s.selection} view={view} fresh={s.fresh} added={added} ghost={pendingFix ?? null} touring={touring} onSelect={onSelect} onClear={onClear} onVersion={setVersion} hintable={!walkFirst && s.tour === null} insides={insides} areaInsides={areaInsides} onOpen={onOpen} onShown={onShown} room={room} />
+              <MapGraph map={drawn} report={s.report} selection={s.selection} view={view} fresh={s.fresh} added={added} splits={splits} ghost={pendingFix ?? null} touring={touring} onSelect={onSelect} onClear={onClear} onVersion={setVersion} hintable={!walkFirst && s.tour === null} insides={insides} areaInsides={areaInsides} onOpen={onOpen} onShown={onShown} room={room} />
               {into && outer && <EdgeContext outer={outer} into={into} onOut={out} />}
               {(cameFrom || grown.length > 0) && <RelatedEdges from={into ? null : cameFrom} grown={grown} low={!!into} onGo={goBeside} />}
               {!panel && <ConversationButton state={onPage} dispatch={dispatch} />}
               {selSize(s.selection) > 0 && (
                 <SelectionBubble mapId={mapId} map={drawn} report={s.report} selection={s.selection} onClose={onClear} extra={
-                  selectedBox ? <InsideCard key={selectedBox} mapId={mapId} box={selectedBox} name={drawn.nodes.find((n) => n.id === selectedBox)?.name ?? selectedBox} insides={s.insides} agent={s.agent} inBubble onOpen={() => onOpen(selectedBox)} />
+                  selectedBox ? (
+                    <>
+                      {/* What kinds it stands for comes first, then what's inside it. */}
+                      <KindsCard key={`kinds:${selectedBox}`} name={drawn.nodes.find((n) => n.id === selectedBox)?.name ?? selectedBox} guess={s.insides?.variants?.[selectedBox]} shown={shownKinds.get(selectedBox) ?? null} drawing={s.job?.kind === 'ask' && s.job.question === kindsQuestion(drawn.nodes.find((n) => n.id === selectedBox)?.name ?? selectedBox)} busy={!!s.job} agent={s.agent} onPress={() => onKinds(selectedBox)} onAgain={() => onKinds(selectedBox, true)} />
+                      <InsideCard key={selectedBox} mapId={mapId} box={selectedBox} name={drawn.nodes.find((n) => n.id === selectedBox)?.name ?? selectedBox} insides={s.insides} agent={s.agent} inBubble onOpen={() => onOpen(selectedBox)} />
+                    </>
+                  )
                     : selectedArea ? <InsideCard key={`area:${selectedArea}`} mapId={mapId} box={selectedArea} area name={drawn.areas.find((a) => a.id === selectedArea)?.label ?? selectedArea} insides={s.insides} agent={s.agent} inBubble onOpen={() => onOpen(selectedArea, true)} />
                     : null
                 } />

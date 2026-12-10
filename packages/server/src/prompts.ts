@@ -1,6 +1,6 @@
 // Every prompt illuminate sends. The reader is semi-technical: they can follow a diagram but don't hold the system in
 // their head. Plain English first; code names belong in the "code" depth.
-import { settledProposals, type CheckReport, type CodeMap } from '@illuminate/core';
+import { settledProposals, type CheckReport, type CodeMap, type VariantCandidates } from '@illuminate/core';
 import { kindSection, type MapKind } from './kinds';
 
 const EVIDENCE_RULES = [
@@ -131,6 +131,26 @@ const TOUR_RULES = [
   '- Point stops only at boxes, arrows and absences you\'re confident in.',
   '- If the map has proposals, give them a stop after the path: what would change, and what stays as it is.',
 ];
+
+/**
+ * What Claude is told when they pressed a box's Show variations button: only what they asked for. How to draw it is
+ * Claude's to decide with the tools every answer has (`split`, `ways`, `add`, or words), like any other question.
+ */
+function kindsSection(id: string, name: string): string[] {
+  return [
+    `## They pressed Show variations on "${name}" (${id})`,
+    'They want to see the several like things this box stands for (its agents, its checks, its modes), as much as their differences call for. Read the code under it first. Drawing nothing is an answer too, when they barely differ: then say so and name them.',
+    '',
+  ];
+}
+
+/** Where the code found the kinds under a box, in words. */
+const CANDIDATES_HOW: Record<VariantCandidates['how'], string> = {
+  cases: 'a `switch` with a case for each',
+  functions: 'a function for each, named alike',
+  list: 'a list with an entry for each',
+  field: 'it checks one field for each value',
+};
 
 /** The question a map of a box's inside answers: written by code from the box, so the same box asks the same thing. */
 export function insideQuestion(map: CodeMap, boxId: string): string {
@@ -352,7 +372,11 @@ export function answerPrompt(
   earlier: readonly EarlierTurn[] = [],
   otherMaps: readonly { id: string; question: string }[] = [],
   wordsOnly = false,
+  candidates: Readonly<Record<string, VariantCandidates>> = {},
+  expand: { kindsOf?: string } = {},
 ): string {
+  const found = wordsOnly ? [] : Object.entries(candidates).filter(([id]) => map.nodes.some((n) => n.id === id));
+  const kindsBox = wordsOnly ? undefined : map.nodes.find((n) => n.id === expand.kindsOf);
   return [
     'You answer questions about a code map for someone semi-technical. You have Read, Grep and Glob on the repo; you cannot edit anything.',
     '',
@@ -364,6 +388,16 @@ export function answerPrompt(
     '## Code around what the map cites',
     excerpts || '(none)',
     '',
+    ...(found.length
+      ? [
+          '## Kinds the code found under what they selected',
+          ...found.map(([id, c]) => `- "${map.nodes.find((n) => n.id === id)!.name}" (${id}): its code picks between ${c.names.map((n) => `\`${n}\``).join(', ')} (${CANDIDATES_HOW[c.how]}).`),
+          'This is a guess from the shape of the code: sometimes these are kinds a person would tell apart, sometimes only code that handles each type the same way. Look at the code before drawing them, and name them in plain words.',
+          '',
+        ]
+      : []),
+    ...(kindsBox ? kindsSection(kindsBox.id, kindsBox.name) : []),
+    ...(wordsOnly ? [] : ['## Other maps in this repo', otherMaps.length ? otherMaps.map((m) => `- ${m.id}: "${m.question}"`).join('\n') : '(none)', '']),
     ...(wordsOnly ? [] : ['## Other maps in this repo', otherMaps.length ? otherMaps.map((m) => `- ${m.id}: "${m.question}"`).join('\n') : '(none)', '']),
     '## Answer first; read only what you need',
     '- If the map and the code above answer the question fully and precisely, answer straight away, without reading anything.',
@@ -380,6 +414,7 @@ export function answerPrompt(
       '## What can come with your answer',
       'Always answer in `concept`. Any of these can come with it, in any combination; most answers need none. Each is checked against the code before it is shown, and what fails is left out.',
       '- `add`: more detail drawn on this map (new areas, nodes, edges or absences with evidence; see Drawing on this map below; ids must be new), only when it belongs to the flow this map follows and seeing it drawn helps answer the question. More detail on something already on the map (between two steps, a case it doesn\'t show, a step or two inside a box) is drawn here, not as a map of its own. A fact you can say in words stays in words. Connect new boxes to existing ones with arrows where the code really connects them.',
+      '- `split`: when a box stands for several like things (kinds of request, agents, checks, modes) and the question is about them, show them in its place: a box for each in `add`, in that box\'s area, and `{ "box": "<its id>", "into": [their ids] }`. While your answer is shown the box is a frame around them and keeps its own arrows, so add arrows only where one differs from the others (what picks or starts it, where it alone hands on to), citing the code; don\'t repeat for each what they share. Give one its own `branch` only when it is reached from or leads to a different part of the map than the others (and mark that path in `ways`); otherwise the frame groups them. More than about 5: group them into a few families by what they do or where they lead, a box per family naming its members in `explain`. Draw only what the code shows. When they take different paths through boxes already on the map, `ways` shows that better.',
       '- `ways`: when the answer is another way through what the map shows (a kind of user or a role, a case or an input, an error path), draw it as a way through (see Ways through): new boxes and arrows on it carry its `branch`, and boxes and arrows already on the map that it passes through go in `ways` as `{ "id": "<its id>", "branch": "<the same name>" }`. What every way shares carries none. If the map already names other ways, use their names where yours is the same way. They can switch each way on and off, so name it the way they would ("Admin", "Payment fails").',
       '- `propose`: if they ask what a change would look like, how you would do something, or for a plan, without asking you to make it, draw it as proposals (see Proposals). New boxes and arrows go in `add` with `proposed`; for a box or arrow already on the map that would change or go, put `{ "id": "<its id>", "proposed": { "kind": "change" | "remove", "note": "…" } }` in `propose`. Say in the answer what the proposal is; nothing is edited.',
       '- `fix`: only if they ask you to make a change. You can\'t edit, so propose one: illuminate shows it to them on the map, and if they approve, applies exactly your edits and re-checks the map. Describe it as a proposal waiting for their approval, never as something for them to apply by hand. `summary` in plain words; `edits` as exact replacements (`find` copied exactly from the file, occurring once; `replace` is the new text); `creates` for new files. If the fix creates a connection between two boxes, fill `connects` with `from`, `to`, a short `label`, and `evidenceFile` + `evidenceText` (text that will appear in the new code). Keep fixes small and in the style of the surrounding code.',
@@ -388,7 +423,7 @@ export function answerPrompt(
       '',
       '## Drawing on this map',
       'What you `add` is drawn beside what is already there, so write it the way the map was written:',
-      '- As few boxes as answer the question: usually 1 to 3, never more than 4. A box goes in an area already on the map when it belongs there; add an area only for a part of the app the map has no area for.',
+      `- As few boxes as answer the question: usually 1 to 3, never more than 4, or 8 for a box\'s variations in \`split\`. A box goes in an area already on the map when it belongs there; add an area only for a part of the app the map has no area for.`,
       '- Connect each new box to a box on the map (directly, or through another new box that is), so it reads as part of the flow.',
       ...DRAWING_RULES,
       ...(map.view === 'journey' ? [] : [KIND_RULE]),

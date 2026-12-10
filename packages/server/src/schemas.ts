@@ -65,6 +65,11 @@ export const RawAnswer = z.object({
    * ones carry their own `branch`). Drawing only, like `branch`: the checker ignores it, and hiding the answer undoes it.
    */
   ways: z.array(z.object({ id: z.string(), branch: Branch })).max(24).optional(),
+  /**
+   * A box on the map shown as the several like things it stands for, in its place: `into` names the boxes in `add` (one
+   * per kind) that take its place while the answer is shown. Drawing only; the boxes and their arrows are checked.
+   */
+  split: z.object({ box: z.string(), into: z.array(z.string()).min(2).max(8) }).optional(),
   fix: RawFix.optional(),
   /** Whether Claude read any code for this answer (only labels the reply: "From the map" or "Looked in the code"). */
   readCode: z.boolean().optional(),

@@ -602,6 +602,16 @@ body.resizing-bubble { cursor: nwse-resize; user-select: none; }
 /* Going inside a box (submap.ts, submap-view.tsx). */
 .badge-inside { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .badge-screen + .badge-inside { margin-left: 6px; }
+/* A box shown as its kinds (an answer's split): a frame around them, its name on top, its arrows on its sides. */
+.step-frame { position: relative; box-sizing: border-box; border: 1.5px dashed var(--ink); border-radius: 18px; background: color-mix(in srgb, var(--surface) 55%, transparent); cursor: pointer; }
+.step-frame:hover { box-shadow: 0 0 0 4px var(--line); }
+.step-frame.selected { border-style: solid; box-shadow: 0 0 0 3px var(--accent-soft, var(--line)); }
+.step-frame.dim { opacity: 0.45; }
+.frame-title { padding: 9px 14px 0; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.frame-sub { font-weight: 400; color: var(--muted); }
+.kinds-drawn { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* A kind inside a frame: shorter than a box (FRAME.kind in layout.ts), just its name and code line. */
+.step.compact { height: 64px; padding: 8px 12px; gap: 5px; }
 .badge-inside.making { color: var(--ai); animation: pulse 1.6s ease-in-out infinite; }
 /* A map of its own, one quiet button: under a reply (last), or in a box's bubble. Works on the dark reply too. */
 .suggest-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0 0; }
@@ -635,7 +645,9 @@ body.resizing-bubble { cursor: nwse-resize; user-select: none; }
 /* A way through in the key is a switch (graph.tsx BranchKey). */
 .key-way { font: inherit; color: inherit; background: none; border: 0; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; cursor: pointer; }
 .key-way:hover { background: var(--line); }
-.key-off { color: var(--muted); text-decoration: line-through; }
+/* Ways through in the key: one shown alone is marked; the rest go faint with their paths. */
+.key-focus { font-weight: 600; background: var(--line); }
+.key-off { color: var(--muted); }
 .key-off .key-swatch { opacity: 0.35; }
 .inside-making { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--ai); font-size: 13px; }
 .elapsed { font-variant-numeric: tabular-nums; }

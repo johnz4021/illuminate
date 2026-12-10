@@ -146,3 +146,86 @@ export function openableAreas(map: CodeMap, root: string, options: OpenableOptio
   }
   return out;
 }
+
+/**
+ * Boxes whose code picks between several like things (agents, kinds of message, plans): what a box can show as its
+ * kinds, beside what it opens into. `names` are what the code calls them; `how` says where they were found.
+ */
+export type VariantCandidates = { names: string[]; how: 'functions' | 'cases' | 'list' | 'field' };
+
+const MIN_VARIANTS = 3;
+const MAX_VARIANTS = 12;
+/** A field whose values are states a thing goes through (loading, ready), not kinds of it. */
+const STATE_FIELDS = new Set(['state', 'status', 'phase', 'stage', 'step', 'loading']);
+const wordsOf = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[\s_\-.]+/).map((w) => w.toLowerCase()).filter(Boolean);
+const shortName = (id: string) => id.slice(id.indexOf('#') + 1).split('.').pop()!.replace(/~\d+$/, '');
+const distinct = (xs: Iterable<string>) => [...new Set(xs)];
+
+/**
+ * For each box: whether the code under it picks between several like things, and their names. Code only, like
+ * `openable`, and it only suggests: measured on saved maps, it found every box that really stands for several kinds,
+ * and about as many that merely branch on a type (drawing each kind of box, reading kinds of message), so Claude decides
+ * whether they are what the box is about, and the checker confirms whatever it draws. Four places they show up, the
+ * first found wins:
+ * - `cases`: a `switch` with 3+ named cases in the box's function (a tool per case, a command per case).
+ * - `functions`: 3+ functions it calls whose names share a first or last word (checkNode, checkEdge, checkAbsence).
+ * - `list`: 3+ entries in a list or table that each name themselves (`{ id: 'growth', … }`), which is how agents and
+ *   plans are often set up.
+ * - `field`: 3+ values compared against one field (`x.kind === 'a'`), unless the field is a state (status, phase).
+ * Journeys have none, nor do proposals or removed boxes.
+ */
+export function variantsOf(map: CodeMap, root: string, options: OpenableOptions = {}): Record<string, VariantCandidates> {
+  const out: Record<string, VariantCandidates> = {};
+  if (map.view === 'journey') return out;
+  const { now } = sidesOf({}, root);
+  const onMap = map.nodes.flatMap((n) => (n.symbol ? [n.symbol] : []));
+  const minLines = options.lines ?? 5;
+  const bodyOf = (id: string): string | null => {
+    const file = fileOf(id);
+    const sym = now.facts.get(file)?.symbols.find((s) => s.id === id && isFunction(s));
+    const text = sym ? now.repo.text(file) : null;
+    return sym && text !== null ? text.slice(sym.span.start, sym.span.end) : null;
+  };
+  const callees = (fn: string): string[] => {
+    const file = fileOf(fn);
+    const raw = (now.facts.get(file)?.calls ?? []).filter((c) => within(c.from, fn) && c.to.includes('#') && !c.to.startsWith('vendor:'));
+    const files = [...new Set(raw.map((c) => fileOf(c.to)))];
+    return distinct(now.facts.calls(file, files).filter((c) => within(c.from, fn) && c.to.includes('#')).map((c) => c.to));
+  };
+
+  for (const node of map.nodes) {
+    if (node.proposed || node.removed) continue;
+    const fn = functionOf(now, node);
+    const body = fn ? bodyOf(fn) : null;
+    if (!fn || body === null) continue;
+    const found = (names: string[], how: VariantCandidates['how']) => {
+      const n = distinct(names);
+      if (n.length < MIN_VARIANTS || out[node.id]) return;
+      out[node.id] = { names: n.slice(0, MAX_VARIANTS), how };
+    };
+
+    found([...body.matchAll(/\bcase\s+(['"`])([^'"`\n]{1,40})\1\s*:/g)].map((m) => m[2]!), 'cases');
+
+    // Functions it calls (not on the map, not tiny) that share a word, by their first or last word.
+    const called = callees(fn).filter((c) => !within(c, fn) && !onMap.some((s) => within(c, s)) && (bodyOf(c)?.split('\n').length ?? 0) >= minLines);
+    const byWord = new Map<string, string[]>();
+    for (const c of called) {
+      const w = wordsOf(shortName(c));
+      if (w.length < 2) continue;
+      for (const k of [`first:${w[0]}`, `last:${w.at(-1)}`]) byWord.set(k, [...(byWord.get(k) ?? []), shortName(c)]);
+    }
+    const sibling = [...byWord.values()].sort((a, b) => b.length - a.length)[0];
+    if (sibling) found(sibling, 'functions');
+
+    found([...body.matchAll(/\{\s*(?:id|name|key|kind|type|mode|view)\s*:\s*(['"`])([^'"`\n$]{1,40})\1/g)].map((m) => m[2]!), 'list');
+
+    const byField = new Map<string, string[]>();
+    for (const m of body.matchAll(/([\w$]+)\s*[!=]==?\s*(['"`])([^'"`\n$]{1,40})\2/g)) {
+      if (STATE_FIELDS.has(m[1]!.toLowerCase())) continue;
+      byField.set(m[1]!, [...(byField.get(m[1]!) ?? []), m[3]!]);
+    }
+    const field = [...byField.values()].map(distinct).sort((a, b) => b.length - a.length)[0];
+    if (field) found(field, 'field');
+  }
+  return out;
+}

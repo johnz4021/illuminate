@@ -48,4 +48,4 @@ export {
   type ScreenCheck,
   type ScreenShow,
 } from './screens';
-export { openable, openableAreas, type Inside, type OpenableOptions } from './inside';
+export { openable, openableAreas, variantsOf, type Inside, type OpenableOptions, type VariantCandidates } from './inside';

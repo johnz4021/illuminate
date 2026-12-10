@@ -3,7 +3,7 @@
 // room for its words becomes a number on its arrow, listed under the diagram. The footer says what the check proved, as
 // the top bar does. Pure: the same map, report and options always make the same SVG.
 import { placeLabels, type LabelInput } from './labels';
-import { labelWidth, layoutMap, loopsBack, type Layout } from './layout';
+import { labelWidth, layoutMap, loopsBack, type Layout, type Splits } from './layout';
 import { boxAt, linkGeometry, type Link } from './paths';
 import { samplePath } from './score';
 import type { CheckReport, CodeMap } from './types';
@@ -20,6 +20,8 @@ export type ExportOptions = {
   version?: Version;
   /** Only the diagram: no list under it and no footer (a preview, not a picture that has to stand on its own). */
   bare?: boolean;
+  /** Boxes shown as their kinds (answers' `split`): drawn as a frame around them, as on the page. */
+  frames?: readonly string[];
 };
 
 const THEMES = {
@@ -205,6 +207,13 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
     const strike = change === 'removed' ? ' text-decoration="line-through"' : '';
     const boxDash = ghost ? ' stroke-dasharray="4 4"' : pending || !ok ? ' stroke-dasharray="5 4"' : n.kind === 'external' ? ' stroke-dasharray="2 3"' : '';
     body.push(ghost ? '<g opacity="0.55">' : '<g>');
+    if (o.frames?.includes(n.id)) {
+      // A box shown as its kinds: a frame with its name on top; its kinds are boxes of their own, drawn inside it.
+      body.push(`<rect data-box="${esc(n.id)}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" rx="16" fill="none" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="6 4"/>`);
+      body.push(`<text x="${r1(x + 14)}" y="${r1(y + 22)}" font-size="13" font-weight="700" fill="${nameColour}">${esc(n.name)}<tspan font-weight="400" fill="${t.muted}"> · one of these</tspan></text>`);
+      body.push('</g>');
+      continue;
+    }
     if (journey) {
       // A journey shows only the person's steps: a screen is a card, an action a pill, a choice a diamond. No code.
       const dash = boxDash;
@@ -241,8 +250,10 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
     body.push(`<rect data-box="${esc(n.id)}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" rx="12" fill="${ghost ? 'none' : t.box}" stroke="${stroke}" stroke-width="${way || change ? 1.8 : 1.4}"${boxDash}/>`);
     // A way through shows as a band of its colour along the top, as on the page.
     if (way) body.push(`<path d="M ${r1(x + 1)} ${r1(y + 12)} Q ${r1(x + 1)} ${r1(y + 1)} ${r1(x + 12)} ${r1(y + 1)} L ${r1(x + w - 12)} ${r1(y + 1)} Q ${r1(x + w - 1)} ${r1(y + 1)} ${r1(x + w - 1)} ${r1(y + 12)} L ${r1(x + w - 1)} ${r1(y + 5)} L ${r1(x + 1)} ${r1(y + 5)} Z" fill="${way}" fill-opacity="0.7"/>`);
-    const head = badge ?? KIND[n.kind];
-    let ty = y + 22;
+    // A kind inside a frame is shorter: its name and code line, no heading.
+    const compact = h < 80;
+    const head = compact ? null : badge ?? KIND[n.kind];
+    let ty = y + (compact ? 24 : 22);
     if (head) {
       body.push(`<text x="${r1(x + 14)}" y="${r1(ty)}" font-size="10.5"${badge ? ' font-weight="600"' : ''} fill="${badge ? badgeColour : t.muted}">${esc(head)}</text>`);
       ty += 18;
@@ -261,13 +272,13 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
       const cy = y + h - 30;
       body.push(`<rect x="${r1(x + 14)}" y="${r1(cy)}" width="${r1(chipW)}" height="20" rx="10" fill="${t.chip}" stroke="${t.changed}" stroke-opacity="0.5"/>`);
       body.push(`<text x="${r1(x + 22)}" y="${r1(cy + 14)}" font-size="11" fill="${t.ink}"><tspan font-size="9.5" font-weight="600" letter-spacing="0.4" fill="${t.changed}">${word}</tspan> ${esc(text)}</text>`);
-    } else if (h >= 80) {
+    } else if (h >= 80 || compact) {
       const at = n.evidence[0];
       const sub = n.symbol ? n.symbol.slice(n.symbol.indexOf('#') + 1) : at ? `${at.file.split('/').pop()}:${at.line}` : 'not in the code yet';
       const mark = (prop?.kind === 'add' && pending) || ghost === 'unbuilt' || ghost === 'other' ? '+' : change && ok ? CHANGE[change].mark : ok ? '✓' : '?';
       const text = sub.length > 30 ? `${sub.slice(0, 29)}…` : sub;
       const chipW = Math.min(w - 28, (text.length + 2) * 6.6 + 16);
-      const cy = y + h - 30;
+      const cy = y + h - (compact ? 26 : 30);
       body.push(`<rect x="${r1(x + 14)}" y="${r1(cy)}" width="${r1(chipW)}" height="20" rx="10" fill="${t.chip}" stroke="${t.chipLine}"/>`);
       body.push(`<text x="${r1(x + 22)}" y="${r1(cy + 14)}" font-size="10.5" font-family="${MONO}" fill="${t.muted}"><tspan fill="${mark === '?' ? t.dead : mark === '+' && !change ? t.ai : changeColour(change) ?? t.ok}">${mark}</tspan> ${esc(text)}</text>`);
     }
@@ -354,6 +365,6 @@ export function renderSvg(map: CodeMap, report: CheckReport | null, layout: Layo
 }
 
 /** The map as the page lays it out (`layoutMap`, what answers added included), as an SVG. */
-export async function exportSvg(map: CodeMap, report: CheckReport | null, added: ReadonlySet<string>, o: ExportOptions): Promise<string> {
-  return renderSvg(map, report, await layoutMap(map, [], added), o);
+export async function exportSvg(map: CodeMap, report: CheckReport | null, added: ReadonlySet<string>, o: ExportOptions, splits: Splits | null = null): Promise<string> {
+  return renderSvg(map, report, await layoutMap(map, [], added, new Set(), splits), { ...o, ...(splits ? { frames: Object.keys(splits.into) } : {}) });
 }

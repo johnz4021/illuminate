@@ -96,6 +96,31 @@ const agent: Agent = async (req) => {
       cost: 0,
     };
   }
+  // Kinds pressed on the rules box: shown in its place, a box per kind, each on its own way and joined to the map.
+  if (req.prompt.includes('## They pressed Kinds on')) {
+    await sleep(600);
+    const rules = 'src/automations/evaluate.ts';
+    const kind = (id: string, name: string, line: number, text: string, explain: string) => ({ id, area: 'automations', kind: 'step', name, branch: name, explain: { concept: explain }, evidence: [{ file: rules, line, text }] });
+    return {
+      output: {
+        concept: 'Each rule is a separate thing picked by what set it off, so they take the place of **Check the rules**.',
+        refs: ['u1'],
+        add: {
+          nodes: [
+            kind('k-convert', 'Conversion rules', 5, "trigger: 'converted'", 'Finds the rules set off by a patient converting.'),
+            kind('k-welcome', 'Welcome email rule', 6, "rule.action === 'welcome_email'", 'The one rule that queues the welcome email.'),
+          ],
+          edges: [
+            { id: 'ek-night', from: 'j1', to: 'k-convert', kind: 'then', label: 'each night, checks', branch: 'Conversion rules', evidence: [{ file: 'src/jobs/nightly.ts', line: 10, text: 'await evaluateRules({ patientId: patient.id })' }] },
+            { id: 'ek-queue', from: 'k-welcome', to: 'u2', kind: 'then', label: 'queues', branch: 'Welcome email rule', evidence: [{ file: rules, line: 6, text: 'await queueEmail(patientId, rule.template)' }] },
+          ],
+        },
+        split: { box: 'u1', into: ['k-convert', 'k-welcome'] },
+      },
+      sessionId: null,
+      cost: 0,
+    };
+  }
   // A plan, not a request to make the change: drawn on the map as a proposal, on top of the code as it is.
   if (/how would|what would|plan|propos/i.test(q)) {
     await narrate(req, [['read', 'Reading src/events/bus.ts'], ['read', 'Reading src/jobs/nightly.ts']]);

@@ -110,6 +110,10 @@ says so and you ask in the Codex chat instead.
   boxes, checked like the rest, and hideable) or traces one way through it ("what if the payment fails?").
 - **Go inside a box.** A box or area with enough code behind it offers **Draw what's inside**: a map of its own that
   you zoom into, with the arrows in and out of it at its edges. Esc goes back out.
+- **Show a box's variations.** When a box stands for several like things (its agents, kinds of request, plans), its
+  bubble offers **Show variations**, or ask about them in your own words. The box becomes a frame around them, with an
+  arrow of their own only where one differs, and **Ask again** redraws them. Click a way in the "Ways through" key to
+  see only that way.
 - **Branch off into a new map.** When a question belongs to another part of the app, the answer comes with a button for
   a map of its own (or for a saved map that still matches the code). You can also ask for "a new map of…", name the
   kind you want ("as a user journey", "as a timeline"), or use **New map**. Maps made from a map sit beside it: the

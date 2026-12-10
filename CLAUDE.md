@@ -117,7 +117,8 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   carries the conversation. The answer always comes (`concept`); anything else is an optional extra beside it, in any
   combination: `add` (more drawn on this map, via `addToMap` in `core/src/edit.ts`, written to the same box and arrow
   rules as the map, `DRAWING_RULES` in `prompts.ts`, with a budget of a few boxes; more detail on anything already on
-  the map is drawn here, never a new map), `ways`, `propose`, `fix`, `screens`, `notes`, and `suggest`, a map of its own
+  the map is drawn here, never a new map), `ways`, `propose`, `fix`, `screens`, `notes`, `split` (a box drawn as its kinds,
+  see Kinds of a box), and `suggest`, a map of its own
   (a different part of the app, or the whole inside of a box or area). Code decides what of it is shown: additions that
   don't pass `check` are dropped, not shown as unconfirmed; a suggestion naming a box or area the code finds `openable`
   becomes Go inside (`inside`, `insideArea`; see Inside a box), one naming a box or area too small is left out, and any
@@ -346,8 +347,11 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   carries none. Drawing only, the checker ignores it. Each way gets one of five colours (`journey.css`) and the key
   says "Shared" for the rest ("Main path" on a journey). A journey also places its branches (`layoutBranches`); every
   other layout leaves positions alone and only names them for the key. A proposed box on a way keeps its dashed look
-  and badge, in that way's colour, so options can be told apart. Each way in the key is a switch: one switched off
-  stays as a shadow (ghost `off` in `views.ts`, so nothing moves), and the export leaves it out the same way.
+  and badge, in that way's colour, so options can be told apart. Clicking a way in the key shows it alone: the other ways
+  go faint as shadows (ghost `off` in `views.ts`, so nothing moves) and what they share stays; clicking it again shows
+  them all, and pointing at one lights its path (`BranchKey` in `graph.tsx`). The export draws what is shown. It began
+  as a switch per way, for comparing a plan's options, but people mostly want to see one path, which took clicking every
+  other one.
 - **Inside a box** (`core/src/inside.ts`, `insideSection` in `prompts.ts`, `POST /api/maps/<id>/inside`,
   `viewer/src/submap.ts`, `submap-view.tsx`): a box, or a whole area, can open into a map of its own inside. An area's
   title is a button that selects it (`areas` in the selection, a chip in the question box); it opens when its boxes
@@ -370,6 +374,37 @@ npm run dev -w @illuminate/viewer   # Vite on :5317, proxies /api and /ws to a s
   breadcrumb back. Esc (with nothing else open), the breadcrumb, an edge chip or the browser's back button goes out:
   the canvas shrinks back into the box. Going out steps back through history when we came in, so back and forward
   don't loop. Reduced motion cuts instead. In an agent's chat (Codex unpaired) the bubble says to ask there instead.
+- **Kinds of a box** (`variantsOf` in `core/src/inside.ts`, `kindsSection` in `prompts.ts`, `viewer/src/variants.tsx`):
+  extending a box has two meanings, so its bubble has two buttons that work alike: Draw what's inside (how it works,
+  a map of its own) and Show variations ("kinds" in the code: the several like things it stands for, its agents, kinds
+  of message, plans),
+  which a tester's "agents" box opened into the machinery around instead of the agents. Show variations is offered where
+  code guesses the box stands for several kinds (`variantsOf`, sent in `insides.variants`: a `switch` with 3+ named
+  cases, 3+ functions it calls sharing a first or last word, 3+ self-named entries in a list, or 3+ values compared
+  against one field that isn't a state; measured on two repos' saved maps, these found all 16 real cases and about as
+  many false ones, so it only suggests). Pressing it asks about the box with `expand: 'kinds'`, which only tells Claude what was asked
+  (`kindsSection`) and passes the guessed names to look at; how to draw them is Claude's judgement, with the tools
+  every answer has, so typing the question gets the same as pressing (Claude Code and Codex alike). Those include
+  `split`, the box's variations in its place (a box per variation in `add`; the server accepts it only if they checked
+  out and are in the box's area, else they stay as ordinary additions), whose description carries the drawing
+  principles: the box's own arrows stay on it, so add arrows only where one differs; a way of its own only for one
+  reached from or leading to a different part of the map; more than about 5 grouped into families; `ways` when they take
+  different paths through boxes already there; words when they barely differ. Up to 8 boxes for it. Numbered rules
+  for which form to pick were tried first and dropped: the tools and principles are enough. A list of kinds on the box
+  was tried first: it read as a longer description, not a bigger map, and Claude reached for it instead of drawing.
+  While the answer is shown, a split box is drawn as a frame around its kinds (`splitsOf` in `state.ts`, `FRAME` and
+  `Splits` in `layout.ts`, the frame in `graph.tsx` and the export): its name on top, its kinds stacked inside where it
+  stood, only what was below it in its area moved down, and its own arrows kept on the frame, so Claude adds arrows only
+  where a kind differs. Making the box give way and its kinds repeat its arrows drew the same arrow once per kind, which
+  tangled the map. Variations inside a frame are shorter boxes (`FRAME.kind`: name and code line), and arrows that two or more
+  of them share (to the same box, or from it) are drawn once, from the frame, naming each (`sharedArrows` in `state.ts`;
+  the map keeps every arrow). Past about 5, Claude groups them into families. A variation gets a way through of its own only when it is reached from or leads to a
+  different part of the map (otherwise every split filled the key with colours). The newest variations answer for a box
+  wins the map (`supersededKinds` in `state.ts`): earlier ones for it are hidden, stay in the conversation, and showing
+  one again hides the others, so Ask again replaces instead of piling up. Afterwards the button shows or
+  hides that answer (`kindsOf`, set by the button or by any answer that drew a box's variations in its place), with no
+  new request, and Ask again asks afresh (hiding what was drawn). Journeys have none. In an agent's chat (Codex unpaired) the
+  bubble says what to ask there. `npm run preview` answers it on the rules box by splitting it.
 - **Timelines** (`TIMELINE_RULES` in `prompts.ts`, `view: 'timeline'` in the format, `layoutLanes` in
   `viewer/src/layout.ts`): Claude's call, like a journey, for parties that take turns where the order between them is
   the point (a handshake, a login through an outside service, a payment and its webhook, a swap across chains). Each

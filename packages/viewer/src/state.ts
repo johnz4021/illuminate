@@ -1,7 +1,8 @@
 // Everything the map screen shows, as a pure reducer over server payloads, live events and clicks.
 import type { MapPayload } from './api';
 import { updatedAgent, DEFAULT_AGENT } from './asking';
-import type { Answer, CheckReport, CodeMap, FixProposal, Insides, MapMeta, PageAgent, Selection, ServerEvent } from './types';
+import type { Answer, CheckReport, CodeMap, FixProposal, Insides, MapEdge, MapMeta, PageAgent, Selection, ServerEvent } from './types';
+import type { Splits } from './layout';
 
 /** What is selected on the map: boxes, arrows, missing connections, and whole areas. */
 export type Sel = { nodes: string[]; edges: string[]; absences: string[]; areas: string[] };
@@ -110,6 +111,41 @@ export function layersOf(s: State): { answerId: string; question: string; ids: s
   });
 }
 
+/**
+ * Boxes shown as their kinds, in their place, by answers whose layer is shown (an answer's `split`, explainer.ts): the
+ * box is drawn as a frame around its kinds while the answer is shown, and as itself again when it is hidden (layout.ts,
+ * graph.tsx). Null when no shown answer splits a box.
+ */
+export function splitsOf(s: State): Splits | null {
+  if (!s.map) return null;
+  const visible = new Set(layersOf(s).filter((l) => l.visible).map((l) => l.answerId));
+  const live = new Set(s.map.nodes.map((n) => n.id));
+  const into: Record<string, string[]> = {};
+  for (const a of s.answers) {
+    if (!a.split || !visible.has(a.id) || into[a.split.box] || !live.has(a.split.box)) continue;
+    const kinds = a.split.into.filter((id) => live.has(id));
+    if (kinds.length) into[a.split.box] = kinds;
+  }
+  return Object.keys(into).length ? { into } : null;
+}
+
+/**
+ * Answers showing a box's variations that a later one for the same box replaces: the newest wins the map, so asking
+ * again replaces what was drawn instead of piling it up. They stay in the conversation, where showing one again hides
+ * the others for that box (`sameBoxKinds`).
+ */
+export function supersededKinds(answers: readonly Answer[]): string[] {
+  const latest = new Map<string, string>();
+  for (const a of answers) if (a.kindsOf) latest.set(a.kindsOf, a.id);
+  return answers.filter((a) => a.kindsOf && latest.get(a.kindsOf) !== a.id).map((a) => a.id);
+}
+
+/** The other answers showing the variations of the same box as answer `id`. */
+function sameBoxKinds(answers: readonly Answer[], id: string): string[] {
+  const box = answers.find((a) => a.id === id)?.kindsOf;
+  return box ? answers.filter((a) => a.kindsOf === box && a.id !== id).map((a) => a.id) : [];
+}
+
 /** Everything answers added (shown or not): the layout keeps the original map's boxes in place around these. */
 export const addedIds = (s: State): string[] => layersOf(s).flatMap((l) => l.ids);
 
@@ -123,17 +159,44 @@ export function visibleMap(s: State): CodeMap | null {
   const hide = new Set(layers.filter((l) => !l.visible).flatMap((l) => l.ids));
   const way = new Map<string, string>();
   for (const l of layers) if (l.visible) for (const w of l.ways) if (!way.has(w.id)) way.set(w.id, w.branch);
-  if (!hide.size && !way.size) return s.map;
+  const splits = splitsOf(s);
+  if (!hide.size && !way.size && !splits) return s.map;
   const onWay = <T extends { id: string; branch?: string }>(x: T): T => (!x.branch && way.has(x.id) ? { ...x, branch: way.get(x.id)! } : x);
   const nodes = s.map.nodes.filter((n) => !hide.has(n.id)).map(onWay);
   const kept = new Set(nodes.map((n) => n.id));
+  const edges = s.map.edges.filter((e) => !hide.has(e.id) && kept.has(e.from) && kept.has(e.to)).map(onWay);
   return {
     ...s.map,
     areas: s.map.areas.filter((a) => !hide.has(a.id)),
     nodes,
-    edges: s.map.edges.filter((e) => !hide.has(e.id) && kept.has(e.from) && kept.has(e.to)).map(onWay),
+    edges: splits ? sharedArrows(edges, splits) : edges,
     absences: s.map.absences.filter((a) => !hide.has(a.id) && (!a.between || (kept.has(a.between.from) && kept.has(a.between.to)))),
   };
+}
+
+/**
+ * Arrows that two or more of a frame's variations share, drawn once, from the frame: those from them to the same box,
+ * or to them from the same box. The first one stands for all (its code is what it shows), its label naming each
+ * (a long one folds into a pill that shows its words when pointed at). Drawing only: the map keeps every arrow.
+ */
+export function sharedArrows(edges: readonly MapEdge[], splits: Splits): MapEdge[] {
+  const out = [...edges];
+  for (const [box, into] of Object.entries(splits.into)) {
+    const kinds = new Set(into);
+    const groups = new Map<string, MapEdge[]>();
+    for (const e of edges) {
+      const key = kinds.has(e.from) && !kinds.has(e.to) && e.to !== box ? `to:${e.to}` : kinds.has(e.to) && !kinds.has(e.from) && e.from !== box ? `from:${e.from}` : null;
+      if (key) groups.set(key, [...(groups.get(key) ?? []), e]);
+    }
+    for (const [key, group] of groups) {
+      if (group.length < 2) continue;
+      const first = group[0]!;
+      const labels = [...new Set(group.map((e) => e.label))];
+      const one: MapEdge = { ...first, ...(key.startsWith('to:') ? { from: box } : { to: box }), label: labels.join(' · '), branch: undefined };
+      for (const e of group) out.splice(out.indexOf(e), 1, ...(e === first ? [one] : []));
+    }
+  }
+  return out;
 }
 
 /** The selection, minus anything not drawn. */
@@ -159,10 +222,14 @@ export function edgesWithin(map: CodeMap, ids: ReadonlySet<string>): string[] {
 }
 
 /** What a reply is about on the map: its path and what it added (with the arrows between them), or nothing to move to. */
-function answerView(map: CodeMap | null, answer: Answer): View | null {
+/**
+ * What a reply lights on the map. A reply about nothing in particular lights nothing and shows the whole map: the map
+ * follows the conversation, so an earlier reply's path doesn't stay lit under a later one.
+ */
+function answerView(map: CodeMap | null, answer: Answer): View {
   const ids = [...answer.moves.highlight, ...answer.added];
   const highlight = map ? [...new Set([...ids, ...edgesWithin(map, new Set(ids))])] : ids;
-  return highlight.length || answer.moves.focus ? { focus: answer.moves.focus ?? highlight[0] ?? null, highlight } : null;
+  return { focus: answer.moves.focus ?? highlight[0] ?? null, highlight };
 }
 
 function pushView(s: State, view: View | null): State {
@@ -196,6 +263,7 @@ export function reducer(s: State, a: Action): State {
         job: p.job,
         error: p.failure?.error ?? null,
         answers: p.answers,
+        hidden: [...new Set([...s.hidden, ...supersededKinds(p.answers)])],
         // A reopened map starts at its overview (and walkthrough), not at the last answer.
         shown: null,
         fixes: fixesFrom(p.answers, s.fixes, p.fixes ?? {}),
@@ -225,7 +293,8 @@ export function reducer(s: State, a: Action): State {
       if (e.type === 'insides') return { ...s, insides: e.insides };
       if (e.type === 'answer') {
         const answers = [...s.answers, e.answer];
-        const next: State = { ...s, answers, shown: e.answer.id, tour: null, peek: false, fresh: e.answer.added, fixes: fixesFrom([e.answer], s.fixes, undefined) };
+        const hidden = [...new Set([...s.hidden, ...supersededKinds(answers)])];
+        const next: State = { ...s, answers, hidden, shown: e.answer.id, tour: null, peek: false, fresh: e.answer.added, fixes: fixesFrom([e.answer], s.fixes, undefined) };
         return pushView(next, answerView(s.map, e.answer));
       }
       if (e.type === 'answerUpdate') return { ...s, answers: s.answers.map((x) => (x.id === e.answer.id ? e.answer : x)) };
@@ -289,7 +358,9 @@ export function reducer(s: State, a: Action): State {
     case 'layer':
     case 'allLayers': {
       const ids = a.type === 'layer' ? [a.answerId] : layersOf(s).map((l) => l.answerId);
-      const hidden = a.visible ? s.hidden.filter((id) => !ids.includes(id)) : [...new Set([...s.hidden, ...ids])];
+      // Showing one answer's variations of a box hides the others for that box.
+      const others = a.type === 'layer' && a.visible ? sameBoxKinds(s.answers, a.answerId) : [];
+      const hidden = a.visible ? [...new Set([...s.hidden.filter((id) => !ids.includes(id)), ...others])] : [...new Set([...s.hidden, ...ids])];
       const next = { ...s, hidden };
       return { ...next, selection: keepDrawn(s.selection, visibleMap(next)) };
     }

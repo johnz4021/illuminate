@@ -10,7 +10,7 @@ import * as http from 'node:http';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { QUESTION_MAX, capturePaths, check, codeForNotes, codeOf, openable, openableAreas, readCapture, repoImage, type CheckReport, type CodeMap, type Inside, type OpenableOptions } from '@illuminate/core';
+import { QUESTION_MAX, capturePaths, check, codeForNotes, codeOf, openable, openableAreas, readCapture, repoImage, variantsOf, type CheckReport, type CodeMap, type Inside, type OpenableOptions, type VariantCandidates } from '@illuminate/core';
 import { sdkAgent, type Agent, type Progress } from './agent';
 import { answer, type Answer, type Selection } from './explainer';
 import { applyFix, connectAfterFix, undoFix, type AppliedFix, type FixProposal } from './fixes';
@@ -45,11 +45,19 @@ export type InsideSet = { open: Record<string, Inside>; made: Record<string, str
 export type Insides = InsideSet & {
   areas?: InsideSet;
   /**
+   * Boxes whose code looks like it picks between several like things, with what the code calls them (`variantsOf`): the
+   * box's bubble offers Show variations. A guess, not a claim: Claude decides when asked. Missing from servers before kinds existed.
+   */
+  variants?: Record<string, VariantCandidates>;
+  /**
    * Maps made from this one, not as its insides: doorways at the map's right edge. `near` names the boxes on this map
    * each starts from or carries on from (from the suggestion it was made from), lit when its doorway is pointed at.
    */
   grown?: { id: string; question: string; title?: string; near?: string[] }[];
 };
+/** Whether an answer changed the map itself (drew on it, put a screen on a box, marked a proposal). */
+const drewOnMap = (a: Answer): boolean => !!(a.added.length || a.screens?.length || a.proposed?.length);
+
 export type ServerEvent =
   | { type: 'agent'; agent: PageAgent }
   | { type: 'job'; mapId: string; job: JobKind; status: 'started' | 'done' | 'failed'; question: string; error?: string; fromChat?: boolean; /** When it started (epoch ms), on `started`. */ at?: number }
@@ -214,7 +222,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
       if (j.inside.box && boxes.has(j.inside.box)) making[j.inside.box] = jobId;
       if (j.inside.area && areas.has(j.inside.area)) areaMaking[j.inside.area] = jobId;
     }
-    return { open: openable(stored.map, root, o.openable), made, making, areas: { open: openableAreas(stored.map, root, o.openable), made: areaMade, making: areaMaking }, grown };
+    return { open: openable(stored.map, root, o.openable), made, making, areas: { open: openableAreas(stored.map, root, o.openable), made: areaMade, making: areaMaking }, variants: variantsOf(stored.map, root, o.openable), grown };
   };
   const tellInsides = (mapId: string) => {
     const stored = store.get(mapId);
@@ -263,7 +271,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     return id;
   }
 
-  function startAsk(mapId: string, question: string, selection: Selection, opts: { wordsOnly?: boolean; fromChat?: boolean } = {}) {
+  function startAsk(mapId: string, question: string, selection: Selection, opts: { wordsOnly?: boolean; fromChat?: boolean; expand?: 'kinds' } = {}) {
     const stored = store.get(mapId);
     if (!stored) throw new HttpError(404, 'No such map.');
     if (jobs.has(mapId)) throw new HttpError(409, busy);
@@ -281,7 +289,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
         const otherMaps = store.list().filter((m) => m.id !== mapId).slice(0, 30).map((m) => ({ id: m.id, question: m.question }));
         const r = await answer({
           root, map: stored.map, selection, question: q, agent, session: stored.meta.explainerSession, model: o.model,
-          earlier, otherMaps, wordsOnly: opts.wordsOnly, onProgress: progress(mapId, 'ask'), ...(o.openable ? { openable: o.openable } : {}),
+          earlier, otherMaps, wordsOnly: opts.wordsOnly, ...(opts.expand ? { expand: opts.expand } : {}), onProgress: progress(mapId, 'ask'), ...(o.openable ? { openable: o.openable } : {}),
         });
         // A saved map Claude says covers it is offered only while it is still current (fresh.ts); otherwise the
         // suggestion is a new map, which it already describes.
@@ -294,13 +302,13 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
         const next: StoredMap = {
           ...latest,
           meta: { ...latest.meta, explainerSession: r.sessionId, cost: latest.meta.cost + r.answer.cost, updatedAt: new Date().toISOString() },
-          map: r.answer.added.length || r.answer.screens?.length || r.answer.proposed?.length ? r.map : latest.map,
+          map: drewOnMap(r.answer) ? r.map : latest.map,
           answers: [...(latest.answers ?? []), r.answer],
           fixes: r.answer.fix ? withFix(latest, r.answer.fix.id, { status: 'proposed' }) : latest.fixes,
         };
         store.save(next);
         endJob(mapId);
-        if (r.answer.added.length || r.answer.screens?.length || r.answer.proposed?.length) publishMap(next);
+        if (drewOnMap(r.answer)) publishMap(next);
         broadcast({ type: 'answer', mapId, answer: r.answer });
         broadcast({ type: 'job', mapId, job: 'ask', status: 'done', question: q, fromChat: opts.fromChat });
       } catch (err) {
@@ -536,7 +544,7 @@ export async function startServer(o: ServerOptions): Promise<IlluminateServer> {
     }
     if (mapId && parts[2] === 'ask' && m === 'POST') {
       const body = await readBody(req);
-      startAsk(mapId, String(body.question ?? ''), asSelection(body.selection));
+      startAsk(mapId, String(body.question ?? ''), asSelection(body.selection), body.expand === 'kinds' ? { expand: 'kinds' } : {});
       return json(res, 202, { ok: true });
     }
     if (mapId && parts[2] === 'recheck' && m === 'POST') {

@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportSvg, type ExportTheme } from './export';
 import type { CheckReport, CodeMap } from './types';
+import type { Splits } from './layout';
 import { versionsOf, type Version } from './views';
 
 /** `version`: the version on show on the page (Before / After, or a proposal's), offered first. */
-type Props = { mapId: string; map: CodeMap; report: CheckReport | null; added: readonly string[]; version: Version | null };
+type Props = { mapId: string; map: CodeMap; report: CheckReport | null; added: readonly string[]; version: Version | null; splits?: Splits | null };
 
 /**
  * Hand the browser a file to save. The link is never put on the page: a click on a link in the page goes through the
@@ -43,7 +44,7 @@ async function pngOf(svg: string): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("The picture couldn't be saved."))), 'image/png'));
 }
 
-export function ExportMenu({ mapId, map, report, added, version }: Props) {
+export function ExportMenu({ mapId, map, report, added, version, splits = null }: Props) {
   const [open, setOpen] = useState(false);
   // On a map with versions, which one to export: the one on show, until another is picked here.
   const versions = useMemo(() => versionsOf(map, report), [map, report]);
@@ -76,7 +77,7 @@ export function ExportMenu({ mapId, map, report, added, version }: Props) {
       // Ways through switched off on the page are left out of the picture too (drawn as shadows).
       const off = version?.off?.length ? { off: version.off } : {};
       const drawn = chosen ? { version: { ...chosen.version, ...off } } : version?.off?.length ? { version: { when: 'both' as const, plan: 'both' as const, ...off } } : {};
-      const svg = await exportSvg(map, report, new Set(added), { theme, notes, checkedOn, ...drawn });
+      const svg = await exportSvg(map, report, new Set(added), { theme, notes, checkedOn, ...drawn }, splits);
       const which = chosen && versions.length > 1 ? `-${chosen.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}` : '';
       const name = `${mapId}${which}${theme === 'dark' ? '-dark' : ''}.${format}`;
       save(name, format === 'svg' ? new Blob([svg], { type: 'image/svg+xml' }) : await pngOf(svg));

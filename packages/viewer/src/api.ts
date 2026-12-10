@@ -66,7 +66,8 @@ export const api = {
     call<{ id?: string; ok: true }>('POST', `/api/maps/${encodeURIComponent(id)}/answers/${encodeURIComponent(answerId)}/offer`, { choice }),
   /** What is selected on this page and the walkthrough stop on screen, for questions asked in the agent's chat. */
   selection: (id: string, selection: Selection, step: string | null) => call<{ ok: true }>('PUT', `/api/maps/${encodeURIComponent(id)}/selection`, { selection, step }),
-  ask: (id: string, question: string, selection: Selection) => call<{ ok: true }>('POST', `/api/maps/${encodeURIComponent(id)}/ask`, { question, selection }),
+  /** `expand: 'kinds'`: asked with a box's Kinds pill, so Claude shows its kinds in the form that reads best. */
+  ask: (id: string, question: string, selection: Selection, expand?: 'kinds') => call<{ ok: true }>('POST', `/api/maps/${encodeURIComponent(id)}/ask`, { question, selection, ...(expand ? { expand } : {}) }),
   approve: (id: string, fixId: string) =>
     call<{ edgeId: string | null; closed: string[]; files: string[] }>('POST', `/api/maps/${encodeURIComponent(id)}/fixes/${encodeURIComponent(fixId)}/approve`),
   reject: (id: string, fixId: string) => call<{ ok: true }>('POST', `/api/maps/${encodeURIComponent(id)}/fixes/${encodeURIComponent(fixId)}/reject`),

@@ -65,6 +65,16 @@ describe('reducer', () => {
     expect(toSelection(emptySel())).toEqual({ nodes: [], edges: [], absences: [] });
   });
 
+  it('a later reply that lights nothing puts out what an earlier reply lit', () => {
+    let s = reducer(ready(), { type: 'event', event: { type: 'answer', mapId: 'patient-converts', answer: answer() } });
+    expect(currentView(s)!.highlight).toContain('s4');
+    s = reducer(s, { type: 'event', event: { type: 'answer', mapId: 'patient-converts', answer: answer({ id: 'a2', moves: { focus: null, highlight: [] } }) } });
+    expect(currentView(s)).toEqual({ focus: null, highlight: [] });
+    // Going back to the first reply lights its path again.
+    s = reducer(s, { type: 'show', answerId: 'a1' });
+    expect(currentView(s)!.highlight).toContain('s4');
+  });
+
   it('walks the tour: each stop lights up what it is about, and back/forward retraces it', () => {
     let s = reducer(ready(), { type: 'tour', stop: 0 });
     expect(currentView(s)!.highlight).toEqual(expect.arrayContaining(['s1', 's2', 's3', 's4', 'u1', 'u2', 'u3', 'e12', 'e23']));

@@ -127,16 +127,28 @@ function withoutIds(map: CodeMap, ids: ReadonlySet<string>): CodeMap {
 }
 
 /**
- * Lay the map out. `added` names what answers added since it was first drawn: the rest is laid out exactly as it would
- * be without them, and the additions are fitted around it.
+ * Boxes shown as their kinds, in their place (answers' `split`): for each such box, the boxes of its kinds. The box is
+ * drawn as a frame around them and keeps its own arrows.
  */
-export async function layoutMap(map: CodeMap, extra: readonly ExtraEdge[] = [], added: ReadonlySet<string> = new Set(), pictured: ReadonlySet<string> = new Set()): Promise<Layout> {
+export type Splits = { into: Readonly<Record<string, readonly string[]>> };
+/**
+ * A box drawn as a frame around its kinds: room for its name above them, a margin around them, and a gap between. The
+ * kinds inside are shorter than a box (`kind`, just a name and a code line), so many of them don't stretch the map.
+ */
+export const FRAME = { top: 36, side: 14, bottom: 14, gap: 10, kind: 64 };
+
+/**
+ * Lay the map out. `added` names what answers added since it was first drawn: the rest is laid out exactly as it would
+ * be without them, and the additions are fitted around it. A box shown as its kinds (`splits`) becomes a frame around
+ * them where it was, and what was below it in its area moves down to make room.
+ */
+export async function layoutMap(map: CodeMap, extra: readonly ExtraEdge[] = [], added: ReadonlySet<string> = new Set(), pictured: ReadonlySet<string> = new Set(), splits: Splits | null = null): Promise<Layout> {
   // A journey is one line of boxes, so anything added is simply laid out with the rest. Its layout places its branches
   // and names them itself.
   if (map.view === 'journey') return hasBranches(map) ? layoutBranches(map, extra, pictured) : layoutJourney(map, extra, pictured);
   // Any other map only colours its ways through, so the layout just names them for the key.
   const named = branchNames(map);
-  const l = await arrange(map, extra, added);
+  const l = await arrange(map, extra, added, splits);
   return named.length ? { ...l, branches: named } : l;
 }
 
@@ -147,34 +159,69 @@ export function branchNames(map: CodeMap): string[] {
   return names;
 }
 
-async function arrange(map: CodeMap, extra: readonly ExtraEdge[], added: ReadonlySet<string>): Promise<Layout> {
+async function arrange(map: CodeMap, extra: readonly ExtraEdge[], added: ReadonlySet<string>, splits: Splits | null): Promise<Layout> {
   // A timeline puts everything in its place in time, what answers added included (so known boxes can move).
   if (map.view === 'timeline') return layoutLanes(map, extra);
-  const addedNodes = map.nodes.filter((n) => added.has(n.id));
-  if (!addedNodes.length) return chooseLayout(map, extra);
+  // Splits that can be drawn: the box and every one of its kinds are on the map, in the same area.
+  const areaIn = new Map(map.nodes.map((n) => [n.id, n.area]));
+  const split = Object.entries(splits?.into ?? {}).filter(([box, into]) => areaIn.has(box) && !added.has(box) && into.length > 0 && into.every((id) => areaIn.get(id) === areaIn.get(box)));
+  const inPlace = new Set(split.flatMap(([, into]) => into));
+  const addedNodes = map.nodes.filter((n) => added.has(n.id) && !inPlace.has(n.id));
+  if (!addedNodes.length && !split.length) return chooseLayout(map, extra);
 
-  // The layout is chosen for the map as it was first drawn, so what answers add never changes which one it is.
+  // The layout is chosen for the map as it was first drawn, so what answers add never changes which one it is. A box
+  // shown as its kinds is part of that map, so it is laid out from the full map.
   const base = withoutIds(map, added);
   const baseIds = new Set(base.nodes.map((n) => n.id));
   const l = await chooseLayout(base, extra.filter((x) => baseIds.has(x.from) && baseIds.has(x.to)));
   const engine = await getElk();
   const areas: Record<string, Box> = Object.fromEntries(Object.entries(l.areas).map(([id, b]) => [id, { ...b }]));
   const nodes: Record<string, Box> = { ...l.nodes };
+  const growth: Record<string, number> = {};
+  /** Boxes of the first-drawn map that moved within their area, so arrows routed to them are drawn again. */
+  const moved = new Set<string>();
+
+  // A box shown as its kinds: it becomes a frame where it was, its kinds stacked inside, top to bottom, and the boxes
+  // below it in its area (those under it, in its column) move down by as much as the frame is taller than the box. The
+  // area grows by as much.
+  for (const [boxId, into] of split) {
+    const at = nodes[boxId];
+    const area = areaIn.get(boxId)!;
+    if (!at) continue;
+    const frame = { x: at.x - FRAME.side, y: at.y, w: NODE_W + 2 * FRAME.side, h: FRAME.top + into.length * FRAME.kind + (into.length - 1) * FRAME.gap + FRAME.bottom };
+    nodes[boxId] = frame;
+    moved.add(boxId);
+    const extraH = frame.h - at.h;
+    for (const n of base.nodes) {
+      const b = nodes[n.id];
+      if (!b || n.area !== area || b.y <= at.y || b.x >= at.x + at.w || b.x + b.w <= at.x) continue;
+      nodes[n.id] = { ...b, y: b.y + extraH };
+      moved.add(n.id);
+    }
+    into.forEach((id, i) => {
+      nodes[id] = { x: at.x, y: at.y + FRAME.top + i * (FRAME.kind + FRAME.gap), w: NODE_W, h: FRAME.kind };
+    });
+    const box = areas[area];
+    if (box) {
+      const h = Math.max(box.h, ...Object.entries(nodes).filter(([id]) => areaIn.get(id) === area || base.nodes.some((n) => n.id === id && n.area === area)).map(([, b]) => b.y + b.h + PAD.bottom));
+      growth[area] = (growth[area] ?? 0) + h - box.h;
+      box.h = h;
+    }
+  }
 
   // Additions to areas that are already drawn: rows below the steps already there. The area grows downward.
-  const growth: Record<string, number> = {};
   const fresh: Record<string, typeof addedNodes> = {};
   for (const n of addedNodes) (fresh[n.area] ??= []).push(n);
   for (const [areaId, members] of Object.entries(fresh)) {
     const box = areas[areaId];
     if (!box) continue;
     const perRow = Math.max(1, Math.floor((box.w - 2 * PAD.side + COL_GAP) / (NODE_W + COL_GAP)));
-    const top = Math.max(PAD.top - ROW_GAP, ...base.nodes.filter((n) => n.area === areaId).map((n) => (nodes[n.id]?.y ?? 0) + NODE_H)) + ROW_GAP;
+    const top = Math.max(PAD.top - ROW_GAP, ...[...base.nodes, ...map.nodes.filter((n) => inPlace.has(n.id))].filter((n) => n.area === areaId && nodes[n.id]).map((n) => nodes[n.id]!.y + NODE_H)) + ROW_GAP;
     members.forEach((n, i) => {
       nodes[n.id] = { x: PAD.side + (i % perRow) * (NODE_W + COL_GAP), y: top + Math.floor(i / perRow) * (NODE_H + ROW_GAP), w: NODE_W, h: NODE_H };
     });
     const h = Math.max(box.h, top + Math.ceil(members.length / perRow) * (NODE_H + ROW_GAP) - ROW_GAP + PAD.bottom);
-    growth[areaId] = h - box.h;
+    growth[areaId] = (growth[areaId] ?? 0) + h - box.h;
     box.h = h;
   }
 
@@ -219,6 +266,7 @@ async function arrange(map: CodeMap, extra: readonly ExtraEdge[], added: Readonl
     const ends = new Map(links(base, extra).map((k) => [k.id, k]));
     for (const [id, r] of Object.entries(l.routes)) {
       const k = ends.get(id);
+      if (k && (moved.has(k.from) || moved.has(k.to))) continue;
       const a = k && shift[areaOf.get(k.from) ?? ''];
       const b = k && shift[areaOf.get(k.to) ?? ''];
       if (a === undefined || b === undefined || a !== b) continue;
@@ -1118,7 +1166,7 @@ export function sides(map: CodeMap, layout: Layout, from: string, to: string): [
 }
 
 /** A key that changes only when the layout would: which boxes exist, where they live, and what connects them. */
-export function layoutKey(map: CodeMap, extra: readonly ExtraEdge[] = [], added: readonly string[] = [], pictured: readonly string[] = []): string {
+export function layoutKey(map: CodeMap, extra: readonly ExtraEdge[] = [], added: readonly string[] = [], pictured: readonly string[] = [], splits: Splits | null = null): string {
   return JSON.stringify([
     map.view ?? null,
     map.view === 'journey' ? [map.nodes.map((n) => n.kind), [...pictured].sort()] : null,
@@ -1130,5 +1178,6 @@ export function layoutKey(map: CodeMap, extra: readonly ExtraEdge[] = [], added:
     map.edges.map((e) => `${e.from}>${e.to}`),
     map.absences.map((a) => (a.between ? `${a.between.from}~${a.between.to}` : '')),
     extra.map((x) => `${x.from}+${x.to}`),
+    splits ? Object.entries(splits.into).map(([box, into]) => `${box}=${into.join(',')}`).sort() : [],
   ]);
 }
