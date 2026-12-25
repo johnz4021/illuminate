@@ -1,6 +1,6 @@
 // The checker: decides which claims in a map the code actually backs. It reads the repo and never writes. One function,
 // used everywhere a map reaches a person: when it's published, on every answer, when a saved map is reopened, after a fix.
-// No model calls. Python and Go facts need `initTreeSitter()` to have been awaited once; TS/JS needs nothing.
+// No model calls. Python, Go and Swift facts need `initTreeSitter()` to have been awaited once; TS/JS needs nothing.
 import {
   DEFAULT_IGNORE,
   carryResolver,
@@ -16,6 +16,7 @@ import {
   type CallFact,
   type Exists,
   type FileFacts,
+  type SymbolFact,
 } from '@illuminate/facts';
 import { commitInfo, createBaseReader, lineDiff, type BaseReader } from './base';
 import { isAddition, type CodeMap, type Evidence, type MapAbsence, type MapEdge, type MapNode, type Proposal } from './format';
@@ -33,8 +34,11 @@ export type Status = 'confirmed' | 'unconfirmed' | 'proposed';
  * longer has what was to change or go.
  */
 export type ProposalCheck = { kind: Proposal['kind']; state: 'pending' | 'done' };
-/** `fact`: the extracted code facts back the claim. `text`: the cited lines say what the claim says. */
-export type Proof = 'fact' | 'text';
+/**
+ * `fact`: the extracted code facts back the claim. `text`: the cited lines say what the claim says. `name`: the cited
+ * line calls something of that name, and the facts can't tell for certain that it is this one.
+ */
+export type Proof = 'fact' | 'text' | 'name';
 export type EvidenceCheck = { file: string; line: number; ok: boolean; foundAt: number | null; reason: string | null };
 /**
  * On a map of a change (`since`): how this box or arrow differs from that commit, worked out from the two versions of
@@ -145,8 +149,8 @@ export function settledProposals(report: CheckReport): { id: string; what: 'box'
 }
 
 /** Facts per file, extracted on demand and cached for one check. */
-function factsFor(repo: RepoReader, exists: Exists) {
-  const index = createFactsIndex(repo.root, exists, repo.text);
+function factsFor(repo: RepoReader, exists: Exists, base?: BaseReader) {
+  const index = createFactsIndex(repo.root, exists, repo.text, [], base && { files: () => base.files().filter((f) => !matchesAny(DEFAULT_IGNORE, f)), preload: base.preload });
   const cache = new Map<string, FileFacts | null>();
   const get = (file: string): FileFacts | null => {
     if (!cache.has(file)) {
@@ -188,7 +192,7 @@ export function sidesOf(map: Pick<CodeMap, 'since'>, root: string): { now: Side;
   const repo = createRepoReader(root);
   const now: Side = { repo, facts: factsFor(repo, fileExistsIn(repo.root)) };
   const baseRepo = map.since ? createBaseReader(repo.root, map.since) : null;
-  const base: BaseSide | null = baseRepo && { repo: baseRepo, facts: factsFor(baseRepo, carryResolver((p: string) => baseRepo.has(p), fileExistsIn(repo.root))) };
+  const base: BaseSide | null = baseRepo && { repo: baseRepo, facts: factsFor(baseRepo, carryResolver((p: string) => baseRepo.has(p), fileExistsIn(repo.root)), baseRepo) };
   return { now, base };
 }
 
@@ -278,6 +282,23 @@ function hasLine(side: Side, file: string, text: string): boolean {
 
 const symbolIn = (side: Side, symbol: string) => side.facts.get(fileOf(symbol))?.symbols.find((s) => s.id === symbol) ?? null;
 
+/**
+ * The function a symbol was in the other version. The first overload of a name in a file has it bare (`Oven.init`), so
+ * one written above it takes that name over: overloads are paired by signature first, and only then by name.
+ */
+function symbolBefore(cur: SymbolFact, now: Side, base: Side): SymbolFact | null {
+  const family = (side: Side) => {
+    const bare = (s: SymbolFact) => s.name.replace(/~\d+$/, '').replace(/\([^)]*\)$/, '');
+    return side.facts.get(cur.file)?.symbols.filter((s) => bare(s) === bare(cur) && s.kind === cur.kind) ?? [];
+  };
+  const [after, before] = [family(now), family(base)];
+  const alike = before.filter((s) => s.sigHash === cur.sigHash);
+  const same = alike.find((s) => s.bodyHash === cur.bodyHash) ?? alike[0];
+  if (same || (after.length < 2 && before.length < 2)) return same ?? symbolIn(base, cur.id);
+  const left = before.filter((s) => !after.some((a) => a.sigHash === s.sigHash));
+  return left.find((s) => s.id === cur.id) ?? null;
+}
+
 /** A removed box is still there while its function exists, or (when it names none) while any line it cites does. */
 function nodeStillThere(n: MapNode, now: Side, _base: Side): boolean {
   if (n.symbol && now.facts.get(fileOf(n.symbol))) return !!symbolIn(now, n.symbol);
@@ -296,7 +317,7 @@ function nodeChange(n: MapNode, c: ClaimCheck, now: Side, base: BaseSide): Chang
     const cur = symbolIn(now, n.symbol);
     if (cur && !base.repo.has(file)) return { kind: 'added' };
     if (cur && base.facts.get(file)) {
-      const old = symbolIn(base, n.symbol);
+      const old = symbolBefore(cur, now, base);
       if (!old) return { kind: 'added' };
       if (old.sigHash === cur.sigHash && old.bodyHash === cur.bodyHash) return null;
       const diff = lineDiff(base.repo.text(file)!.slice(old.span.start, old.span.end), now.repo.text(file)!.slice(cur.span.start, cur.span.end));
@@ -346,17 +367,35 @@ function factBacked(e: MapEdge, byId: ReadonlyMap<string, MapNode>): boolean {
 
 function checkEdge(e: MapEdge, byId: ReadonlyMap<string, MapNode>, now: Side, cmp: Compare | null, window: number): ClaimCheck {
   const inFacts = (side: Side) => factBacked(e, byId) && checkEdgeNow({ ...e, evidence: [] }, byId, side.repo, side.facts, window).status === 'confirmed';
+  // A call matched by name in either version goes by its lines: the facts can lose or find one that hasn't changed.
+  const byLines = (side: Side) => !factBacked(e, byId) || (e.kind === 'calls' && mayCall(side.facts, byId.get(e.from)!.symbol!, byId.get(e.to)!.symbol!));
   if (e.removed) {
     // Gone when the facts no longer show it, or (for an arrow only its lines prove) when a line it cites has gone.
-    const stillThere = () => (factBacked(e, byId) ? inFacts(now) : e.evidence.every((x) => hasLine(now, x.file, x.text)));
+    const stillThere = (base: Side) => inFacts(now) || ((byLines(now) || byLines(base)) && e.evidence.every((x) => hasLine(now, x.file, x.text)));
     return checkGone(cmp, (side) => checkEdgeNow(e, byId, side.repo, side.facts, window), stillThere);
   }
   const c = checkEdgeAsIs(e, byId, now.repo, now.facts, window);
   if (!cmp?.base || e.proposed || c.status !== 'confirmed') return c;
   // An arrow is new, or it isn't: new when the facts didn't show it then, or when a line that proves it wasn't there.
   const base = cmp.base;
-  const added = factBacked(e, byId) ? !inFacts(base) : e.evidence.some((x) => !hasLine(base, x.file, x.text));
+  const added = !inFacts(base) && (!(byLines(now) || byLines(base)) || e.evidence.some((x) => !hasLine(base, x.file, x.text)));
   return added ? { ...c, change: { kind: 'added' } } : c;
+}
+
+/** Whether `from` makes a call that could reach `to`, where the code doesn't say which declaration it reaches. */
+function mayCall(facts: Facts, from: string, to: string): boolean {
+  return !!facts.get(fileOf(from))?.maybe?.some((m) => within(m.from, from) && m.to === to);
+}
+
+/** Whether a line cited in the caller's file has the called function's name; for an initialiser, its type's does too. */
+function namesCall(repo: RepoReader, evidence: readonly EvidenceCheck[], from: string, to: string): boolean {
+  const path = to.slice(to.indexOf('#') + 1).replace(/~\d+$/, '').replace(/\([^)]*\)$/, '').split('.');
+  const names = path.at(-1) === 'init' ? path.slice(-2) : path.slice(-1);
+  return evidence.some((x) => {
+    if (x.file !== fileOf(from) || x.foundAt === null) return false;
+    const words = repo.text(x.file)?.split('\n')[x.foundAt - 1]?.split(/[^\p{L}\p{N}_]+/u) ?? [];
+    return names.some((n) => words.includes(n));
+  });
 }
 
 function checkEdgeAsIs(e: MapEdge, byId: ReadonlyMap<string, MapNode>, repo: RepoReader, facts: Facts, window: number): ClaimCheck {
@@ -377,7 +416,11 @@ function checkEdgeNow(e: MapEdge, byId: ReadonlyMap<string, MapNode>, repo: Repo
   if (e.kind === 'calls') {
     if (!from.symbol || !to.symbol) return result(evidence, reasons, 'text');
     const calls = facts.calls(fileOf(from.symbol), [fileOf(to.symbol)]);
-    if (!calls.some((c) => within(c.from, from.symbol!) && c.to === to.symbol)) reasons.push(`the code has no call from ${from.symbol} to ${to.symbol}`);
+    if (calls.some((c) => within(c.from, from.symbol!) && c.to === to.symbol)) return result(evidence, reasons, 'fact');
+    // A call the facts can't follow is not a missing call: the cited line has to show it instead.
+    const may = mayCall(facts, from.symbol, to.symbol);
+    if (may && namesCall(repo, evidence, from.symbol, to.symbol)) return result(evidence, reasons, 'name');
+    reasons.push(may ? `the cited lines don't show the call from ${from.symbol} to ${to.symbol}; cite the line that makes it` : `found no call from ${from.symbol} to ${to.symbol}`);
     return result(evidence, reasons, 'fact');
   }
 
